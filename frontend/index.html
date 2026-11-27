@@ -76,6 +76,12 @@
           <span>Analytics</span>
         </button>
 
+        <button class="side-link" data-tab="agent">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+          <span>Main Agent</span>
+          <span class="side-pill" id="navAgentStateBadge">AUTO</span>
+        </button>
+
         <button class="side-link" id="sideBtnRules">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
           <span>Strategy Filters</span>
@@ -211,7 +217,7 @@
               </div>
               <div class="kpi-mid">
                 <span class="kpi-num" id="kpiHistoryCount">0</span>
-                <span class="delta-pill pos">SQLite DB</span>
+                <span class="delta-pill pos" id="kpiDbBackend">PostgreSQL</span>
               </div>
               <div class="kpi-sub">Saved for 1–2 month review</div>
             </div>
@@ -227,7 +233,7 @@
                   <div class="big-stat-row">
                     <span class="big-stat" id="bentoHeadlineStat">0 Setups</span>
                     <span class="delta-pill pos" id="bentoAvgScorePill">Avg Score —</span>
-                    <span class="muted" style="font-size:12px;">Today &amp; +1D filtered</span>
+                    <span class="muted" id="bentoWindowSub" style="font-size:12px;">Today &amp; +1D filtered</span>
                   </div>
                 </div>
                 <div class="legend-inline">
@@ -645,6 +651,43 @@
           <div class="kpi-row" id="analyticsSummaryCards"></div>
           <div class="analytics-grid" id="analyticsFactorGrid"></div>
           <div class="analytics-extremes-grid" id="analyticsExtremesGrid"></div>
+        </section>
+
+        <!-- TAB: MAIN AGENT MONITOR & DATA AUDIT -->
+        <section class="tab-panel" id="tab-agent">
+          <div class="page-head">
+            <div>
+              <h1>MainMarketAgent — System Coordinator &amp; Date Verification</h1>
+              <p class="muted">Autonomously coordinates 3-source earnings calendar reconciliation (TradingView + Nasdaq + Yahoo Finance in NY time), strategy scoring, Neon Postgres archival, and outcome tracking.</p>
+            </div>
+            <button class="ctrl-btn-primary" id="btnRunAgentCycle">Run Full Agent Cycle</button>
+          </div>
+
+          <div class="kpi-row" id="agentStatusCards"></div>
+
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Rejected Stale / Conflicting Earnings Dates (Auto-Filtered by Agent)</h3>
+                <p class="muted" style="font-size:12px;">Tickers where one feed showed an outdated/wrong earnings date and the Agent blocked it from polluting Today / Tomorrow results.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Claimed Wrong Date</th>
+                    <th>Verified Real Date</th>
+                    <th>Audit Reason</th>
+                  </tr>
+                </thead>
+                <tbody id="agentRejectedBody">
+                  <tr><td colspan="4" class="empty-state">No conflicting dates caught in the latest cycle.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
       </main>

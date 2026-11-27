@@ -155,6 +155,7 @@ function switchTab(tab) {
   if (tab === "analytics") loadAnalytics();
   if (tab === "calendar") renderCalendar();
   if (tab === "scanner") renderScannerTable();
+  if (tab === "agent") loadAgentStatus();
   if (tab === "acf" && !state.acfLoadedOnce) {
     state.acfLoadedOnce = true;
     runAcfAnalyze();
@@ -195,6 +196,7 @@ async function runScan(forceRefresh = true) {
 
     renderAllDashViews();
     refreshHealthBadge();
+    if (data.agent) renderAgentTab(data.agent);
     const today1dPass = state.stocks.filter(
       (s) => s.strategy_status === "PASS" && (s.days_before_earnings === 0 || s.days_before_earnings === 1)
     ).length;
@@ -213,7 +215,92 @@ async function refreshHealthBadge() {
     const h = await apiFetch("/api/health");
     document.getElementById("kpiHistoryCount").textContent = h.history_count ?? 0;
     document.getElementById("navHistoryBadge").textContent = h.history_count ?? 0;
+    const dbEl = document.getElementById("kpiDbBackend");
+    if (dbEl && h.db_backend) dbEl.textContent = h.db_backend;
+    const agBadge = document.getElementById("navAgentStateBadge");
+    if (agBadge && h.agent_state) agBadge.textContent = h.agent_state === "READY" ? "READY" : h.agent_state;
   } catch (_) {}
+}
+
+async function loadAgentStatus() {
+  try {
+    const st = await apiFetch("/api/agent/status");
+    renderAgentTab(st);
+  } catch (_) {}
+}
+
+function renderAgentTab(st) {
+  if (!st) return;
+  const agBadge = document.getElementById("navAgentStateBadge");
+  if (agBadge) agBadge.textContent = st.state || "AUTO";
+  const audit = st.audit || {};
+  const rejected = audit.rejected_stale || [];
+  const cards = document.getElementById("agentStatusCards");
+  if (cards) {
+    cards.innerHTML = `
+      <div class="kpi-box">
+        <div class="kpi-top"><span>Agent State &amp; NY Clock</span></div>
+        <div class="kpi-mid"><span class="kpi-num" style="font-size:18px;">${st.state}</span><span class="delta-pill pos">${st.market_session || "—"}</span></div>
+        <div class="kpi-sub">${st.ny_time || "—"}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-top"><span>3-Source Calendar Audit</span></div>
+        <div class="kpi-mid"><span class="kpi-num">${audit.verified_multi_source_count ?? 0}</span><span class="delta-pill blue">Multi-Source</span></div>
+        <div class="kpi-sub">TV: ${audit.tv_count ?? 0} · Nasdaq: ${audit.nasdaq_count ?? 0} · Enriched: ${audit.enriched_count ?? 0}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-top"><span>Wrong / Stale Dates Caught</span></div>
+        <div class="kpi-mid"><span class="kpi-num text-amber">${audit.rejected_stale_count ?? 0}</span><span class="delta-pill ${rejected.length ? "neg" : "pos"}">Filtered Out</span></div>
+        <div class="kpi-sub">Blocked conflicting Nasdaq/TV dates</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-top"><span>Sync &amp; Cloud Storage</span></div>
+        <div class="kpi-mid"><span class="kpi-num" style="font-size:18px;">${st.db_backend || "—"}</span><span class="delta-pill pos">Cycle #${st.cycle_count ?? 0}</span></div>
+        <div class="kpi-sub">Duration: ${st.last_cycle_duration_sec ?? "—"}s · Outcomes updated: ${st.last_outcomes_updated ?? 0}</div>
+      </div>
+    `;
+  }
+  const tbody = document.getElementById("agentRejectedBody");
+  if (tbody) {
+    tbody.innerHTML = rejected.length
+      ? rejected
+          .map(
+            (r) => `
+            <tr>
+              <td><strong class="mono">${r.ticker}</strong></td>
+              <td class="mono text-rose">${r.claimed_date || "—"}</td>
+              <td class="mono text-emerald">${r.actual_date || "—"}</td>
+              <td class="muted">${r.reason || ""}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="4" class="empty-state">No conflicting dates caught in the latest cycle.</td></tr>`;
+  }
+}
+
+async function runFullAgentCycle() {
+  const btn = document.getElementById("btnRunAgentCycle");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Agent Running...";
+  }
+  try {
+    const data = await apiFetch("/api/agent/run?force_refresh=true&refresh_outcomes=true", { method: "POST" });
+    state.stocks = data.stocks || [];
+    state.summary = data.summary || {};
+    state.settings = data.settings || {};
+    renderAllDashViews();
+    refreshHealthBadge();
+    if (data.agent) renderAgentTab(data.agent);
+    showToast(`Agent cycle #${data.agent?.cycle_count ?? ""} finished in ${data.agent?.last_cycle_duration_sec ?? ""}s`);
+  } catch (err) {
+    showToast(`Agent error: ${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Run Full Agent Cycle";
+    }
+  }
 }
 
 function renderAllDashViews() {
@@ -454,10 +541,15 @@ function renderStrategyRows(rows, tbodyEl, emptyMsg) {
           ? `<span class="badge badge-fail">BAD ${s.rel_vol_ratio ?? ""}x</span>`
           : `<span class="muted">—</span>`;
 
+      const srcText = (s.date_sources || []).join("+");
+      const srcBadge = srcText
+        ? `<span class="muted mono" style="font-size:10px;" title="Verified by ${srcText}">✓ ${srcText}</span>`
+        : "";
+
       return `
         <tr data-ticker="${s.ticker}" data-date="${s.earnings_date || ""}" data-timing="${s.report_timing || "TBD"}">
           <td>
-            <div class="mono" style="font-size:12px;">${s.earnings_date || "—"}</div>
+            <div class="mono" style="font-size:12px;">${s.earnings_date || "—"} ${srcBadge}</div>
             <div style="display:flex;gap:5px;margin-top:3px;align-items:center;">${timingBadge(s.report_timing)} ${leadTag}</div>
           </td>
           <td>
@@ -519,15 +611,18 @@ function renderDashTable() {
 
   const titleMap = {
     "0-1": "Filtered Earnings Setups (Today & 1 Day Before — PASS Only)",
-    "1": "Filtered Earnings Setups (1 Day Before / Tomorrow — PASS Only)",
+    "1": "Filtered Earnings Setups (1 Day Before / Next Trading Day — PASS Only)",
     "0": "Filtered Earnings Setups (Reporting Today — PASS Only)",
     "all": "Filtered Earnings Setups (Full 5–7 Day Window — PASS Only)",
   };
   document.getElementById("dashTableTitle").textContent = titleMap[state.dashWindow] || titleMap["0-1"];
+  const emptyMsg = state.searchQuery
+    ? `No Today/Tomorrow PASS setup matches "${state.searchQuery}". <button class="btn-outline-pill" style="margin-left:8px;" onclick="openStockDrawer('${state.searchQuery.toUpperCase()}', '', 'TBD')">Inspect ${state.searchQuery.toUpperCase()} Anyway</button>`
+    : "No companies passed all strategy filters for this window. You can adjust rules or check the 5–7 Day Window.";
   renderStrategyRows(
     rows,
     document.getElementById("dashTableBody"),
-    "No companies passed all strategy filters for this Today/Tomorrow window. You can adjust rules or check the 5–7 Day Window."
+    emptyMsg
   );
 }
 
@@ -1217,8 +1312,11 @@ document.getElementById("btnBellAlerts").addEventListener("click", () => switchT
 
 document.getElementById("dashWindowSelect").addEventListener("change", (e) => {
   state.dashWindow = e.target.value;
-  const lblMap = { "0-1": "Today & 1D After", "1": "Tomorrow (+1D)", "0": "Today Only", "all": "5–7 Trading Days" };
+  const lblMap = { "0-1": "Today & 1D After", "1": "Next Trading Day (+1D)", "0": "Today Only (NY)", "all": "5–7 Trading Days" };
+  const subMap = { "0-1": "Today & +1D filtered", "1": "Next trading day (+1D) filtered", "0": "Today Only (NY) filtered", "all": "5–7 Day window filtered" };
   document.getElementById("dateWindowLabel").textContent = lblMap[state.dashWindow] || "Today & 1D After";
+  const subEl = document.getElementById("bentoWindowSub");
+  if (subEl) subEl.textContent = subMap[state.dashWindow] || "Today & +1D filtered";
   updateDashboardMetrics();
   renderDashTable();
 });
@@ -1277,10 +1375,13 @@ document.getElementById("historyStatusFilter").addEventListener("change", loadHi
 document.getElementById("historyOnlyTaken").addEventListener("change", loadHistory);
 document.getElementById("historySearch").addEventListener("input", loadHistory);
 document.getElementById("btnRunScan").addEventListener("click", () => runScan(true));
+document.getElementById("btnRunAgentCycle")?.addEventListener("click", runFullAgentCycle);
+window.openStockDrawer = openStockDrawer;
 
 // Boot
 (async function init() {
   refreshHealthBadge();
+  loadAgentStatus();
   try {
     const cached = await apiFetch("/api/scan/cached");
     if (cached.stocks && cached.stocks.length > 0) {
@@ -1288,6 +1389,7 @@ document.getElementById("btnRunScan").addEventListener("click", () => runScan(tr
       state.summary = cached.summary || {};
       state.settings = cached.settings || {};
       renderAllDashViews();
+      if (cached.agent) renderAgentTab(cached.agent);
       return;
     }
   } catch (_) {}

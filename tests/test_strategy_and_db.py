@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend import database as db
 from backend.indicators import compute_all_indicators
+from backend.market_data import is_us_trading_day, trading_days_between
 from backend.strategy import evaluate_strategy
 
 
@@ -119,9 +120,19 @@ def test_sqlite_history_and_analytics(tmp_path):
         db.DATA_DIR = orig_dir
 
 
+def test_us_trading_calendar():
+    from datetime import date
+    # Thanksgiving 2026-11-26 is a holiday; Friday 2026-11-27 is trading day; Mon 2026-11-30 is 1 trading day after Fri
+    assert is_us_trading_day(date(2026, 11, 26)) is False
+    assert is_us_trading_day(date(2026, 11, 27)) is True
+    assert trading_days_between(date(2026, 11, 25), date(2026, 11, 27)) == 1
+    assert trading_days_between(date(2026, 11, 27), date(2026, 11, 30)) == 1
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
+    test_us_trading_calendar()
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
     print("ALL TESTS PASSED")

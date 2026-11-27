@@ -1,13 +1,13 @@
-"""FastAPI backend for EarningsEdge Strategy Terminal."""
+"""FastAPI backend for EarningsEdge Strategy Terminal & ACF 10-K Engine."""
 
 from __future__ import annotations
 
 import csv
 import io
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import acf_analyzer, acf_data_fetcher
+from .agent import main_agent
 from .database import (
     compute_analytics,
     db_backend_label,
@@ -22,23 +24,27 @@ from .database import (
     get_settings,
     init_db,
     query_history,
-    save_scan_snapshot,
     save_settings,
     update_record_journal,
-    update_record_outcome,
 )
-from .market_data import (
-    compute_outcome_for_record,
-    enrich_ticker,
-    scan_upcoming_earnings,
-)
-from . import acf_analyzer, acf_data_fetcher
+from .market_data import enrich_ticker, ny_today
 from .strategy import evaluate_strategy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-app = FastAPI(title="EarningsEdge Strategy Terminal", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    main_agent.start_background_loop()
+    try:
+        yield
+    finally:
+        main_agent.stop()
+
+
+app = FastAPI(title="EarningsEdge Strategy Terminal", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -46,18 +52,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Keep latest live scan in memory so re-filtering in UI is instantaneous
-_LATEST_SCAN_CACHE: Dict[str, Any] = {
-    "scanned_at": None,
-    "raw_stocks": [],
-}
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    init_db()
-
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
@@ -92,8 +86,24 @@ def health_check() -> Dict[str, Any]:
         "db_backend": db_backend_label(),
         "history_count": len(history),
         "latest_run": runs[0] if runs else None,
-        "cached_scan_at": _LATEST_SCAN_CACHE["scanned_at"],
+        "cached_scan_at": main_agent.scanned_at,
+        "agent_state": main_agent.state,
+        "ny_today": ny_today().strftime("%Y-%m-%d"),
     }
+
+
+@app.get("/api/agent/status")
+def api_agent_status() -> Dict[str, Any]:
+    return main_agent.get_status()
+
+
+@app.post("/api/agent/run")
+def api_agent_run(force_refresh: bool = True, refresh_outcomes: bool = True) -> Dict[str, Any]:
+    return main_agent.run_cycle(
+        force_refresh=force_refresh,
+        refresh_outcomes=refresh_outcomes,
+        only_save_passed=True,
+    )
 
 
 @app.get("/api/settings")
@@ -104,117 +114,74 @@ def api_get_settings() -> Dict[str, Any]:
 @app.post("/api/settings")
 def api_save_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
     updated = save_settings(payload)
-    # Re-evaluate cached stocks if present so UI updates cleanly
-    evaluated = [evaluate_strategy(s, updated) for s in _LATEST_SCAN_CACHE.get("raw_stocks", [])]
+    evaluated = main_agent.get_evaluated_stocks(updated)
     return {"settings": updated, "reevaluated_stocks": evaluated}
 
 
 @app.post("/api/scan")
 def api_run_scan(req: ScanRequest) -> Dict[str, Any]:
-    settings = get_settings()
-    lookahead = req.lookahead_days if req.lookahead_days is not None else int(settings.get("lookahead_days", 7))
-    rel_thresh = float(settings.get("rel_vol_good_threshold", 1.0))
-    exchanges = settings.get("exchanges", ["NYSE", "NASDAQ", "AMEX"])
-
-    if req.force_refresh or not _LATEST_SCAN_CACHE["raw_stocks"]:
-        raw_stocks = scan_upcoming_earnings(
-            lookahead_days=lookahead,
-            rel_vol_threshold=rel_thresh,
-            allowed_exchanges=exchanges,
-        )
-        _LATEST_SCAN_CACHE["raw_stocks"] = raw_stocks
-        _LATEST_SCAN_CACHE["scanned_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    else:
-        raw_stocks = _LATEST_SCAN_CACHE["raw_stocks"]
-
-    evaluated = [evaluate_strategy(s, settings) for s in raw_stocks]
-    evaluated.sort(
-        key=lambda x: (
-            x.get("days_before_earnings", 99),
-            {"PASS": 0, "WATCHLIST": 1, "FAIL": 2}.get(x.get("strategy_status", "FAIL"), 3),
-            -(x.get("strategy_score") or 0),
-            x.get("ticker") or "",
-        )
+    return main_agent.run_cycle(
+        force_refresh=req.force_refresh,
+        lookahead_days=req.lookahead_days,
+        save_to_history=req.save_to_history,
+        only_save_matching=req.only_save_matching,
+        only_save_passed=req.only_save_passed,
+        refresh_outcomes=False,
     )
-
-    should_save = (
-        req.save_to_history
-        if req.save_to_history is not None
-        else bool(settings.get("auto_save_history", True))
-    )
-    scan_run_id = None
-    if should_save and evaluated:
-        dates = [s["earnings_date"] for s in evaluated if s.get("earnings_date")]
-        w_start = min(dates) if dates else datetime.now().strftime("%Y-%m-%d")
-        w_end = max(dates) if dates else w_start
-        scan_run_id = save_scan_snapshot(
-            window_start=w_start,
-            window_end=w_end,
-            records=evaluated,
-            settings=settings,
-            only_save_matching=req.only_save_matching,
-            only_save_passed=req.only_save_passed,
-        )
-
-    summary = {
-        "total": len(evaluated),
-        "passed": sum(1 for s in evaluated if s["strategy_status"] == "PASS"),
-        "watchlist": sum(1 for s in evaluated if s["strategy_status"] == "WATCHLIST"),
-        "fail": sum(1 for s in evaluated if s["strategy_status"] == "FAIL"),
-        "tomorrow_total": sum(1 for s in evaluated if s.get("days_before_earnings") == 1),
-        "tomorrow_matching": sum(
-            1
-            for s in evaluated
-            if s.get("days_before_earnings") == 1 and s["strategy_status"] in ("PASS", "WATCHLIST")
-        ),
-        "bmo_count": sum(1 for s in evaluated if s.get("report_timing") == "BMO"),
-        "amc_count": sum(1 for s in evaluated if s.get("report_timing") == "AMC"),
-        "scanned_at": _LATEST_SCAN_CACHE["scanned_at"],
-        "scan_run_id": scan_run_id,
-    }
-
-    return {
-        "summary": summary,
-        "settings": settings,
-        "stocks": evaluated,
-    }
 
 
 @app.get("/api/scan/cached")
 def api_get_cached_scan() -> Dict[str, Any]:
     settings = get_settings()
-    raw_stocks = _LATEST_SCAN_CACHE.get("raw_stocks", [])
-    evaluated = [evaluate_strategy(s, settings) for s in raw_stocks]
+    evaluated = main_agent.get_evaluated_stocks(settings)
     summary = {
         "total": len(evaluated),
         "passed": sum(1 for s in evaluated if s["strategy_status"] == "PASS"),
         "watchlist": sum(1 for s in evaluated if s["strategy_status"] == "WATCHLIST"),
         "fail": sum(1 for s in evaluated if s["strategy_status"] == "FAIL"),
+        "today_total": sum(1 for s in evaluated if s.get("days_before_earnings") == 0),
+        "today_passed": sum(
+            1 for s in evaluated if s.get("days_before_earnings") == 0 and s["strategy_status"] == "PASS"
+        ),
         "tomorrow_total": sum(1 for s in evaluated if s.get("days_before_earnings") == 1),
         "tomorrow_matching": sum(
-            1
-            for s in evaluated
-            if s.get("days_before_earnings") == 1 and s["strategy_status"] in ("PASS", "WATCHLIST")
+            1 for s in evaluated if s.get("days_before_earnings") == 1 and s["strategy_status"] == "PASS"
         ),
         "bmo_count": sum(1 for s in evaluated if s.get("report_timing") == "BMO"),
         "amc_count": sum(1 for s in evaluated if s.get("report_timing") == "AMC"),
-        "scanned_at": _LATEST_SCAN_CACHE.get("scanned_at"),
+        "scanned_at": main_agent.scanned_at,
+        "ny_today": ny_today().strftime("%Y-%m-%d"),
     }
     return {
         "summary": summary,
         "settings": settings,
         "stocks": evaluated,
+        "agent": main_agent.get_status(),
     }
 
 
 @app.get("/api/ticker/{symbol}")
-def api_get_ticker_detail(symbol: str, earnings_date: Optional[str] = None, timing: Optional[str] = None) -> Dict[str, Any]:
+def api_get_ticker_detail(
+    symbol: str,
+    earnings_date: Optional[str] = None,
+    timing: Optional[str] = None,
+) -> Dict[str, Any]:
+    sym = symbol.upper()
     settings = get_settings()
     rel_thresh = float(settings.get("rel_vol_good_threshold", 1.0))
-    base = {"earnings_date": earnings_date, "report_timing": timing or "TBD"}
-    detail = enrich_ticker(symbol.upper(), base_item=base, rel_vol_threshold=rel_thresh, include_chart=True)
+
+    # Reuse known calendar info from MainMarketAgent cache if omitted
+    cached_match = next((s for s in main_agent.raw_stocks if s.get("ticker") == sym), None)
+    base = {
+        "earnings_date": earnings_date or (cached_match or {}).get("earnings_date"),
+        "report_timing": timing or (cached_match or {}).get("report_timing") or "TBD",
+        "sources": (cached_match or {}).get("sources") or [],
+    }
+    detail = enrich_ticker(sym, base_item=base, rel_vol_threshold=rel_thresh, include_chart=True)
+    if not detail or detail.get("_rejected"):
+        detail = enrich_ticker(sym, base_item=None, rel_vol_threshold=rel_thresh, include_chart=True)
     if not detail:
-        raise HTTPException(status_code=404, detail=f"Could not fetch market data for {symbol.upper()}")
+        raise HTTPException(status_code=404, detail=f"Could not fetch market data for {sym}")
     return evaluate_strategy(detail, settings)
 
 
@@ -296,37 +263,10 @@ def api_get_history(
 @app.post("/api/history/refresh-outcomes")
 def api_refresh_outcomes(limit: int = 120) -> Dict[str, Any]:
     """Fetch post-scan and post-earnings returns for stored historical records."""
-    records = query_history(limit=limit)
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    eligible = [
-        r for r in records
-        if r.get("price_at_scan") and (r.get("earnings_date") or "9999-99-99") <= today_str
-    ]
-    # Also refresh current_return_pct for upcoming/recent scans
-    if not eligible:
-        eligible = [r for r in records if r.get("price_at_scan")][:50]
-
-    updated_count = 0
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {
-            pool.submit(
-                compute_outcome_for_record,
-                r["ticker"],
-                r["earnings_date"],
-                r["price_at_scan"],
-            ): r["id"]
-            for r in eligible
-        }
-        for fut in as_completed(futures):
-            rec_id = futures[fut]
-            outcome = fut.result()
-            if outcome:
-                update_record_outcome(rec_id, outcome)
-                updated_count += 1
-
+    res = main_agent.refresh_completed_outcomes(limit=limit)
     return {
-        "checked": len(eligible),
-        "updated": updated_count,
+        "checked": res["checked"],
+        "updated": res["updated"],
         "analytics": compute_analytics(),
     }
 
@@ -385,9 +325,10 @@ def api_export_csv(source: str = Query(default="history")) -> StreamingResponse:
     ]
     writer.writerow(headers)
 
-    if source == "live" and _LATEST_SCAN_CACHE.get("raw_stocks"):
+    if source == "live" and main_agent.raw_stocks:
         settings = get_settings()
-        rows = [evaluate_strategy(s, settings) for s in _LATEST_SCAN_CACHE["raw_stocks"]]
+        rows = main_agent.get_evaluated_stocks(settings)
+        today_str = ny_today().strftime("%Y-%m-%d")
         for r in rows:
             writer.writerow(
                 [
@@ -415,7 +356,7 @@ def api_export_csv(source: str = Query(default="history")) -> StreamingResponse:
                     "",
                     "",
                     "",
-                    datetime.now().strftime("%Y-%m-%d"),
+                    today_str,
                     "",
                 ]
             )

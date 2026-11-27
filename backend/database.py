@@ -9,6 +9,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+NY_TZ = ZoneInfo("America/New_York")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("EARNINGS_DATA_DIR", str(BASE_DIR / "data")))
@@ -233,7 +236,7 @@ def save_scan_snapshot(
 ) -> int:
     """Persist a scan run and upsert daily ticker snapshots into history."""
     now_iso = utc_now_iso()
-    scan_date = now_iso[:10]
+    scan_date = datetime.now(NY_TZ).strftime("%Y-%m-%d")
     if only_save_passed:
         to_store = [r for r in records if r.get("strategy_status") == "PASS"]
     elif only_save_matching:

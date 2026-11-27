@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 def evaluate_strategy(stock: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
     """Evaluate a stock snapshot against the configured earnings strategy filters."""
+    enriched = dict(stock)
     passed_rules: List[str] = []
     failed_rules: List[str] = []
 
@@ -45,13 +46,12 @@ def evaluate_strategy(stock: Dict[str, Any], settings: Dict[str, Any]) -> Dict[s
         # Soft check still counted in overall score
         check("Above EMA 200", above_ema is True, True)
 
-    rel_vol_ratio = stock.get("rel_vol_ratio")
+    rel_vol_ratio = enriched.get("rel_vol_ratio")
     rel_thresh = float(settings.get("rel_vol_good_threshold", 1.0))
     if rel_vol_ratio is not None:
         is_good = rel_vol_ratio >= rel_thresh
-        stock["rel_vol_label"] = "GOOD" if is_good else "BAD"
-        if settings.get("require_good_rel_vol", False) or True:
-            check("Relative Volume", is_good, True)
+        enriched["rel_vol_label"] = "GOOD" if is_good else "BAD"
+        check("Relative Volume", is_good, True)
 
     ev = stock.get("earnings_volatility")
     min_ev = float(settings.get("min_earnings_vol", 3.0))
@@ -80,7 +80,7 @@ def evaluate_strategy(stock: Dict[str, Any], settings: Dict[str, Any]) -> Dict[s
     hard_fail = False
     if settings.get("require_above_ema200") and above_ema is False:
         hard_fail = True
-    if settings.get("require_good_rel_vol") and stock.get("rel_vol_label") == "BAD":
+    if settings.get("require_good_rel_vol") and enriched.get("rel_vol_label") == "BAD":
         hard_fail = True
     if price is not None and not (min_p <= price <= max_p):
         hard_fail = True
@@ -93,7 +93,6 @@ def evaluate_strategy(stock: Dict[str, Any], settings: Dict[str, Any]) -> Dict[s
     else:
         status = "FAIL"
 
-    enriched = dict(stock)
     enriched["strategy_score"] = score
     enriched["strategy_max_score"] = total_checked
     enriched["strategy_status"] = status
