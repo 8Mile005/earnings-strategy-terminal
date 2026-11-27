@@ -1382,16 +1382,28 @@ window.openStockDrawer = openStockDrawer;
 (async function init() {
   refreshHealthBadge();
   loadAgentStatus();
-  try {
-    const cached = await apiFetch("/api/scan/cached");
-    if (cached.stocks && cached.stocks.length > 0) {
-      state.stocks = cached.stocks;
-      state.summary = cached.summary || {};
-      state.settings = cached.settings || {};
-      renderAllDashViews();
+  for (let attempt = 0; attempt < 25; attempt++) {
+    try {
+      const cached = await apiFetch("/api/scan/cached");
       if (cached.agent) renderAgentTab(cached.agent);
-      return;
+      if (cached.stocks && cached.stocks.length > 0) {
+        state.stocks = cached.stocks;
+        state.summary = cached.summary || {};
+        state.settings = cached.settings || {};
+        renderAllDashViews();
+        refreshHealthBadge();
+        return;
+      }
+      const agState = cached.agent?.state;
+      if (agState === "INITIALIZING" || agState === "SCANNING" || agState === "UPDATING_OUTCOMES") {
+        document.getElementById("scanStatusText").textContent = "Agent warming 3-source scan...";
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      break;
+    } catch (_) {
+      break;
     }
-  } catch (_) {}
-  await runScan(true);
+  }
+  await runScan(false);
 })();
