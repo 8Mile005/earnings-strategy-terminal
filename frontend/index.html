@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EarningsEdge — Pre-Earnings & ACF Valuation Terminal</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M16 6l8.5 5v10L16 26l-8.5-5V11L16 6z' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="shell" id="appShell">
+    <!-- Left Sidebar (Shopeers layout in Dark Mode, preserving exact minimal outline icons) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-lockup">
+          <div class="brand-hex">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+              <line x1="12" y1="22.08" x2="12" y2="12"/>
+            </svg>
+          </div>
+          <span class="brand-name">EarningsEdge</span>
+        </div>
+        <button class="icon-btn-subtle" id="btnToggleSidebar" title="Collapse sidebar" aria-label="Toggle sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <line x1="9" y1="3" x2="9" y2="21"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="side-nav" id="sideNav">
+        <button class="side-link active" data-tab="dashboard">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>Dashboard</span>
+        </button>
+
+        <button class="side-link" data-tab="scanner">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          <span>Today &amp; 1D Passes</span>
+          <span class="side-pill" id="navTodayTomorrowBadge">0</span>
+        </button>
+
+        <button class="side-link" data-tab="calendar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          <span>5–7 Day Calendar</span>
+        </button>
+
+        <button class="side-link" data-tab="history">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>History Database</span>
+          <span class="side-pill muted-pill" id="navHistoryBadge">0</span>
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <!-- Accordion Group (like Finances ^ in picture) -->
+        <button class="side-link accordion-trigger" id="btnFinAccordion" aria-expanded="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>ACF Finance</span>
+          <svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+        <div class="accordion-sub" id="finAccordionBody">
+          <button class="side-sublink" data-tab="acf">10-K Valuation</button>
+          <button class="side-sublink" data-tab="acf-basket">Long Basket Screener</button>
+          <button class="side-sublink" data-tab="analytics">Performance Lab</button>
+        </div>
+
+        <button class="side-link" data-tab="analytics">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Analytics</span>
+        </button>
+
+        <button class="side-link" id="sideBtnRules">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+          <span>Strategy Filters</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <button class="side-link" id="btnOpenSettings">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+        <a class="side-link" href="/api/export/csv?source=history" target="_blank">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Export Archive</span>
+        </a>
+
+        <!-- Promo / Live Scan Blue Card (matching Upgrade to Premium card in picture) -->
+        <div class="promo-card">
+          <div class="promo-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <div class="promo-title">Live Strategy Scan</div>
+          <div class="promo-sub" id="sidebarScanMeta">Today &amp; 1D filtered NYSE/NASDAQ</div>
+          <button class="promo-btn" id="btnRunScan">
+            <span id="btnRunScanLabel">Run Live Scan</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Workspace Main Area -->
+    <div class="workspace">
+      <!-- Top Utility Header -->
+      <header class="top-utility">
+        <div class="global-search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="globalSearchInput" placeholder="Search ticker, company, or jump to ACF 10-K (e.g. AAPL)..." />
+          <kbd>⌘K</kbd>
+        </div>
+
+        <div class="utility-actions">
+          <span class="status-pill" id="scanStatusText">Initializing live scan...</span>
+          <button class="util-icon-btn" id="btnQuickThemeInfo" title="Dark Terminal Mode">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </button>
+          <button class="util-icon-btn" id="btnBellAlerts" title="Today & Tomorrow Passed Setups">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="bell-dot hidden" id="bellDot"></span>
+          </button>
+          <div class="avatar-chip" title="Trader Workspace">AA</div>
+        </div>
+      </header>
+
+      <!-- Main Page Content -->
+      <main class="canvas">
+
+        <!-- TAB: DASHBOARD (Shopeers Layout in Dark Mode, showing ONLY Filtered PASS Today & 1D by default) -->
+        <section class="tab-panel active" id="tab-dashboard">
+          <div class="page-head">
+            <h1>Dashboard</h1>
+            <div class="page-controls">
+              <div class="ctrl-chip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                <span id="dateWindowLabel">Today &amp; 1D After</span>
+              </div>
+              <select class="ctrl-select" id="dashWindowSelect">
+                <option value="0-1" selected>Today &amp; +1 Day (Default)</option>
+                <option value="1">Tomorrow (+1 Day Only)</option>
+                <option value="0">Today Only</option>
+                <option value="all">Full 5–7 Day Window</option>
+              </select>
+              <button class="ctrl-btn" id="btnDashFilters">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                <span>Strategy Rules</span>
+              </button>
+              <a class="ctrl-btn-primary" href="/api/export/csv?source=live" target="_blank">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Export</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- 4 KPI Cards (exact layout from reference image) -->
+          <div class="kpi-row">
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Filtered Setups (Today + 1D)</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid">
+                <span class="kpi-num" id="kpiFilteredToday1d">0</span>
+                <span class="delta-pill pos" id="kpiPassRateBadge">PASS ONLY</span>
+              </div>
+              <div class="kpi-sub" id="kpiFilteredSub">from 0 total Today+1D earnings</div>
+            </div>
+
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Tomorrow (1 Day Before)</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid">
+                <span class="kpi-num" id="kpiTomorrowPass">0</span>
+                <span class="delta-pill pos" id="kpiTomorrowSplitPill">BMO 0 / AMC 0</span>
+              </div>
+              <div class="kpi-sub" id="kpiTomorrowSub">out of 0 reporting tomorrow</div>
+            </div>
+
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Today Passed</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid">
+                <span class="kpi-num" id="kpiTodayPass">0</span>
+                <span class="delta-pill blue" id="kpiTodaySplitPill">BMO 0 / AMC 0</span>
+              </div>
+              <div class="kpi-sub" id="kpiTodaySub">out of 0 reporting today</div>
+            </div>
+
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Archived History (PASS)</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 7L2 7"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid">
+                <span class="kpi-num" id="kpiHistoryCount">0</span>
+                <span class="delta-pill pos">SQLite DB</span>
+              </div>
+              <div class="kpi-sub">Saved for 1–2 month review</div>
+            </div>
+          </div>
+
+          <!-- Bento Middle Grid (matching Total Profit + Customers + Most Day Active + Repeat Customer Rate) -->
+          <div class="bento-grid">
+            <!-- Left Big Card -->
+            <div class="card bento-main">
+              <div class="card-head">
+                <div>
+                  <h3>Strategy Signal Overview</h3>
+                  <div class="big-stat-row">
+                    <span class="big-stat" id="bentoHeadlineStat">0 Setups</span>
+                    <span class="delta-pill pos" id="bentoAvgScorePill">Avg Score —</span>
+                    <span class="muted" style="font-size:12px;">Today &amp; +1D filtered</span>
+                  </div>
+                </div>
+                <div class="legend-inline">
+                  <span><i class="dot-leg blue"></i> Passed</span>
+                  <span><i class="dot-leg slate"></i> Total Upcoming</span>
+                </div>
+              </div>
+
+              <div class="line-chart-wrap" id="bentoTrendChart"></div>
+
+              <!-- 3-Column Sub-Card (matching Customers: Retailers / Distributors / Wholesalers) -->
+              <div class="sub-card">
+                <div class="sub-card-head">
+                  <span>Filtered Breakdown (Today + 1D)</span>
+                  <span class="muted">···</span>
+                </div>
+                <div class="seg-grid">
+                  <div class="seg-item">
+                    <div class="seg-lbl">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/></svg>
+                      <span>Pre-Market (BMO)</span>
+                    </div>
+                    <div class="seg-val" id="segBmo">0</div>
+                    <div class="seg-bar blue"></div>
+                  </div>
+                  <div class="seg-item">
+                    <div class="seg-lbl">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                      <span>After-Market (AMC)</span>
+                    </div>
+                    <div class="seg-val" id="segAmc">0</div>
+                    <div class="seg-bar emerald"></div>
+                  </div>
+                  <div class="seg-item">
+                    <div class="seg-lbl">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/></svg>
+                      <span>Above EMA 200</span>
+                    </div>
+                    <div class="seg-val" id="segEma">0</div>
+                    <div class="seg-bar amber"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Stacked Column -->
+            <div class="bento-side">
+              <!-- Card 1: Active Earnings Days Bar Chart (matching Most Day Active) -->
+              <div class="card">
+                <div class="card-head-sm">
+                  <h3>Most Active Earnings Days</h3>
+                  <span class="muted">···</span>
+                </div>
+                <div class="bar-chart-wrap" id="activeDaysChart"></div>
+              </div>
+
+              <!-- Card 2: Segmented Semi-Circle Gauge (matching Repeat Customer Rate) -->
+              <div class="card gauge-card">
+                <div class="card-head-sm">
+                  <h3>Strategy Pass Rate</h3>
+                  <span class="muted">···</span>
+                </div>
+                <div class="gauge-wrap" id="passRateGauge"></div>
+                <button class="btn-outline-pill" id="btnGaugeDetails">Show details</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Full-Width Table Card (matching Best Selling Products) -->
+          <div class="card table-section">
+            <div class="table-head-bar">
+              <div>
+                <h3 id="dashTableTitle">Filtered Earnings Setups (Today &amp; 1 Day Before — PASS Only)</h3>
+                <p class="muted" style="font-size:12px;">Showing only companies passing your Teacher Strategy filters. Click any row for chart, financials, or 10-K ACF Valuation.</p>
+              </div>
+              <div class="table-filter-pills">
+                <div class="pill-switch" id="timingFilterPills">
+                  <button class="pill active" data-timing="ALL">All Timing</button>
+                  <button class="pill" data-timing="BMO">BMO</button>
+                  <button class="pill" data-timing="AMC">AMC</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="data-table" id="dashTable">
+                <thead>
+                  <tr class="group-header-row">
+                    <th colspan="3" class="grp-yellow">Identity &amp; Timing</th>
+                    <th colspan="7" class="grp-red">Momentum, Volatility &amp; Technicals</th>
+                    <th colspan="5" class="grp-green">Trend, Float &amp; Ownership</th>
+                    <th colspan="1" class="grp-score">Verdict</th>
+                  </tr>
+                  <tr>
+                    <th class="sortable" data-sort="earnings_date">Date / Timing</th>
+                    <th class="sortable" data-sort="ticker">Ticker</th>
+                    <th class="sortable num" data-sort="price">Price</th>
+                    <th class="sortable num" data-sort="perf_quarter">Perf Qtr</th>
+                    <th class="sortable num" data-sort="earnings_volatility">Earn Vol</th>
+                    <th class="sortable num" data-sort="dmi">DMI</th>
+                    <th class="sortable num" data-sort="adx">ADX</th>
+                    <th class="sortable num" data-sort="rsi">RSI</th>
+                    <th class="sortable" data-sort="rel_vol_ratio">Rel Vol</th>
+                    <th class="sortable num" data-sort="volatility_weekly">Vol Wk</th>
+                    <th class="sortable num" data-sort="ema_200">EMA 200</th>
+                    <th class="sortable num" data-sort="shares_float">Float</th>
+                    <th class="sortable num" data-sort="inst_ownership">Inst Own</th>
+                    <th class="sortable num" data-sort="short_float">Short %</th>
+                    <th class="sortable" data-sort="perf_others_score">Perf Others</th>
+                    <th class="sortable" data-sort="strategy_score">Score</th>
+                  </tr>
+                </thead>
+                <tbody id="dashTableBody">
+                  <tr><td colspan="16" class="empty-state">Running live strategy scan...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: TODAY & 1D SCANNER (Full Expanded View with Lead/Status Toggles) -->
+        <section class="tab-panel" id="tab-scanner">
+          <div class="page-head">
+            <div>
+              <h1>Today &amp; 1D Filtered Scanner</h1>
+              <p class="muted">Defaulted to <strong>PASS only</strong> for Today &amp; Tomorrow; expand filters below if you want to inspect Watchlist or 5–7 day setups.</p>
+            </div>
+            <a class="ctrl-btn-primary" href="/api/export/csv?source=live" target="_blank">Export CSV</a>
+          </div>
+
+          <div class="card toolbar-card">
+            <div class="filter-group">
+              <span class="filter-label">Lead Window:</span>
+              <div class="pill-switch" id="leadFilterPills">
+                <button class="pill active" data-lead="0-1">Today &amp; 1D</button>
+                <button class="pill" data-lead="1">1 Day Before</button>
+                <button class="pill" data-lead="0">Today</button>
+                <button class="pill" data-lead="all">All (0–7d)</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <span class="filter-label">Filter Verdict:</span>
+              <div class="pill-switch" id="statusFilterPills">
+                <button class="pill active" data-status="PASS">PASS Only</button>
+                <button class="pill" data-status="MATCHING">PASS + WATCH</button>
+                <button class="pill" data-status="ALL">Show All</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <span class="filter-label">Timing:</span>
+              <div class="pill-switch" id="scannerTimingPills">
+                <button class="pill active" data-timing="ALL">All</button>
+                <button class="pill" data-timing="BMO">BMO</button>
+                <button class="pill" data-timing="AMC">AMC</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card table-section">
+            <div class="table-scroll">
+              <table class="data-table" id="scannerTable">
+                <thead>
+                  <tr class="group-header-row">
+                    <th colspan="3" class="grp-yellow">Identity &amp; Timing</th>
+                    <th colspan="7" class="grp-red">Momentum, Volatility &amp; Technicals</th>
+                    <th colspan="5" class="grp-green">Trend, Float &amp; Ownership</th>
+                    <th colspan="1" class="grp-score">Verdict</th>
+                  </tr>
+                  <tr>
+                    <th>Date / Timing</th>
+                    <th>Ticker</th>
+                    <th class="num">Price</th>
+                    <th class="num">Perf Qtr</th>
+                    <th class="num">Earn Vol</th>
+                    <th class="num">DMI</th>
+                    <th class="num">ADX</th>
+                    <th class="num">RSI</th>
+                    <th>Rel Vol</th>
+                    <th class="num">Vol Wk</th>
+                    <th class="num">EMA 200</th>
+                    <th class="num">Float</th>
+                    <th class="num">Inst Own</th>
+                    <th class="num">Short %</th>
+                    <th>Perf Others</th>
+                    <th>Score</th>
+                  </tr>
+                </thead>
+                <tbody id="scannerTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: 5-7 DAY CALENDAR -->
+        <section class="tab-panel" id="tab-calendar">
+          <div class="page-head">
+            <div>
+              <h1>5–7 Trading Day Filtered Calendar</h1>
+              <p class="muted">Grouped day-by-day and split into <strong>Pre-Market (BMO)</strong> vs <strong>After-Market (AMC)</strong>.</p>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="calOnlyPassed" checked />
+              <span>Show PASS Only</span>
+            </label>
+          </div>
+          <div class="calendar-grid" id="calendarGrid"></div>
+        </section>
+
+        <!-- TAB: HISTORY DATABASE -->
+        <section class="tab-panel" id="tab-history">
+          <div class="page-head">
+            <div>
+              <h1>Persistent Strategy History Database</h1>
+              <p class="muted">Filtered setups saved in SQLite. Refresh realized outcomes after 1–2 months to track pre-earnings and post-earnings profit.</p>
+            </div>
+            <div class="page-controls">
+              <button class="ctrl-btn" id="btnRefreshOutcomes">Refresh Realized Outcomes</button>
+              <a class="ctrl-btn-primary" href="/api/export/csv?source=history" target="_blank">Export Full CSV</a>
+            </div>
+          </div>
+
+          <div class="card toolbar-card">
+            <div class="filter-group">
+              <span class="filter-label">Status:</span>
+              <select id="historyStatusFilter" class="ctrl-select">
+                <option value="PASS" selected>PASS Only</option>
+                <option value="ALL">All Saved Records</option>
+                <option value="WATCHLIST">WATCHLIST Only</option>
+                <option value="FAIL">FAIL Only</option>
+              </select>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="historyOnlyTaken" />
+              <span>My Taken Trades Only</span>
+            </label>
+            <input type="text" class="ctrl-input" id="historySearch" placeholder="Filter by ticker..." style="margin-left:auto;" />
+          </div>
+
+          <div class="card table-section">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Scan Date</th>
+                    <th>Earnings Date</th>
+                    <th>Timing</th>
+                    <th>Ticker</th>
+                    <th class="num">Scan Price</th>
+                    <th class="num">RSI / ADX / DMI</th>
+                    <th>Rel Vol</th>
+                    <th class="num">EMA 200</th>
+                    <th>Perf Others</th>
+                    <th>Score</th>
+                    <th class="num">Pre-Earn %</th>
+                    <th class="num">Post-1D %</th>
+                    <th class="num">Post-5D %</th>
+                    <th class="num">Current %</th>
+                    <th>Journal</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: ACF 10-K VALUATION ENGINE (Brought from acf-stock-analyzer) -->
+        <section class="tab-panel" id="tab-acf">
+          <div class="page-head">
+            <div>
+              <h1>ACF 10-K Valuation &amp; Long-Only Scorecard</h1>
+              <p class="muted">Live SEC EDGAR 10-K XBRL statements · Adaptive DCF / DDM / Multiples · 1,000-Trial Monte Carlo · CAPM/WACC · Recession WC Stress</p>
+            </div>
+            <div class="page-controls">
+              <input id="acfSymInput" class="ctrl-input mono" value="GPI" placeholder="Ticker (e.g. GPI, AAPL)" style="width:120px;" />
+              <input id="acfPeerInput" class="ctrl-input mono" value="ABG" placeholder="Peer (e.g. ABG)" style="width:110px;" />
+              <button class="ctrl-btn-primary" id="btnRunAcfAnalyze">Analyze 10-K</button>
+            </div>
+          </div>
+
+          <div id="acfStatusBanner" class="card hidden" style="padding:12px 16px;margin-bottom:14px;"></div>
+
+          <!-- Hero KPI & Trade Plan -->
+          <div class="bento-grid" style="margin-bottom:16px;">
+            <div class="card" style="padding:18px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px;">
+                <div>
+                  <span class="delta-pill blue" id="acfSourceTag">SEC EDGAR 10-K</span>
+                  <h2 id="acfCompanyTitle" style="margin-top:6px;font-size:19px;">Select or enter a ticker</h2>
+                </div>
+                <div style="text-align:right;">
+                  <span id="acfSignalBadge" class="badge badge-pass">—</span>
+                  <div class="mono" style="font-size:13px;margin-top:4px;">Score: <strong id="acfTotalScore">—</strong> / 100</div>
+                </div>
+              </div>
+              <p id="acfActionSummary" class="muted" style="margin-bottom:14px;font-size:12.5px;">Click Analyze 10-K or open any earnings stock and click "Run Deep ACF 10-K Valuation".</p>
+              <div class="acf-kpi-6">
+                <div class="metric-cell"><div class="m-label">Live Price</div><div class="m-val" id="acfKpiPrice">—</div></div>
+                <div class="metric-cell"><div class="m-label">Blended Fair Value</div><div class="m-val" id="acfKpiFV">—</div></div>
+                <div class="metric-cell"><div class="m-label">Valuation Upside</div><div class="m-val" id="acfKpiUpside">—</div></div>
+                <div class="metric-cell"><div class="m-label">MC P(Undervalued)</div><div class="m-val" id="acfKpiMCProb">—</div></div>
+                <div class="metric-cell"><div class="m-label">CAPM WACC</div><div class="m-val" id="acfKpiWacc">—</div></div>
+                <div class="metric-cell"><div class="m-label">5-Yr TSR CAGR</div><div class="m-val" id="acfKpiTSR">—</div></div>
+              </div>
+            </div>
+
+            <div class="card" style="padding:18px;">
+              <h3 style="margin-bottom:10px;">Long-Only Trade Plan</h3>
+              <div class="tp-list">
+                <div class="factor-row"><span>Technical Regime</span><strong class="mono" id="acfTpTrend">—</strong></div>
+                <div class="factor-row"><span>50-DMA / 200-DMA</span><strong class="mono" id="acfTpMAs">—</strong></div>
+                <div class="factor-row"><span>14D RSI / vs 52w High</span><strong class="mono" id="acfTpRsi">—</strong></div>
+                <div class="factor-row"><span>Vol-Adj Position Size</span><strong class="mono" id="acfTpSize">—</strong></div>
+                <div class="factor-row"><span>Stop-Loss</span><strong class="mono text-rose" id="acfTpStop">—</strong></div>
+                <div class="factor-row"><span>Fair Value Target</span><strong class="mono text-emerald" id="acfTpTarget">—</strong></div>
+                <div class="factor-row"><span>Reward / Risk Ratio</span><strong class="mono" id="acfTpRR">—</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pillars + Adaptive Valuation Router -->
+          <div class="bento-grid" style="margin-bottom:16px;">
+            <div class="card" style="padding:18px;">
+              <h3 style="margin-bottom:12px;">5-Pillar Long-Only Scorecard (100 pts)</h3>
+              <div id="acfPillarsContainer" style="display:flex;flex-direction:column;gap:12px;"></div>
+            </div>
+
+            <div class="card" style="padding:18px;">
+              <h3 style="margin-bottom:8px;">Adaptive Valuation Router (DCF · DDM · Multiples)</h3>
+              <p id="acfDdmAlert" class="muted" style="font-size:12px;margin-bottom:12px;">—</p>
+              <div class="metric-grid" style="margin-bottom:14px;">
+                <div class="metric-cell"><div class="m-label">DCF Fair Value</div><div class="m-val" id="acfValDCF">—</div><div class="muted" style="font-size:10.5px;" id="acfWDCF">—</div></div>
+                <div class="metric-cell"><div class="m-label">DDM Fair Value</div><div class="m-val" id="acfValDDM">—</div><div class="muted" style="font-size:10.5px;" id="acfWDDM">—</div></div>
+                <div class="metric-cell"><div class="m-label">Multiples FV</div><div class="m-val" id="acfValMult">—</div><div class="muted" style="font-size:10.5px;" id="acfWMult">—</div></div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table" id="acfSensTable"></table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Charts: 1Y Price + Monte Carlo -->
+          <div class="analytics-extremes-grid" style="margin-bottom:16px;">
+            <div class="card" style="padding:18px;">
+              <h3 style="margin-bottom:10px;">1-Year Price &amp; Moving Averages</h3>
+              <div id="acfPriceChart"></div>
+            </div>
+            <div class="card" style="padding:18px;">
+              <h3 style="margin-bottom:10px;">1,000-Trial Monte Carlo Fair Value Distribution</h3>
+              <div id="acfMcChart"></div>
+              <div id="acfMcStats" class="muted mono" style="font-size:11px;margin-top:6px;"></div>
+            </div>
+          </div>
+
+          <!-- LO1, LO2, LO3 Module Details -->
+          <div class="analytics-grid" id="acfModuleDetails" style="margin-bottom:16px;"></div>
+
+          <!-- 6-Year Statements -->
+          <div class="card table-section">
+            <div class="table-head-bar"><h3>6-Year SEC 10-K Financial Statements</h3></div>
+            <div class="table-scroll">
+              <table class="data-table" id="acfStmtTable"></table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: ACF LONG BASKET SCREENER -->
+        <section class="tab-panel" id="tab-acf-basket">
+          <div class="page-head">
+            <div>
+              <h1>ACF Long-Only Basket Screener</h1>
+              <p class="muted">Compare multiple tickers simultaneously across 5-Pillar Score, Adaptive Fair Value, Monte Carlo Upside Probability, CCC, WACC, and Trend.</p>
+            </div>
+            <div class="page-controls">
+              <input id="acfBasketInput" class="ctrl-input mono" value="GPI,ABG,LAD,AN,PAG,AAPL,MSFT,AMZN,KO" style="width:320px;" />
+              <button class="ctrl-btn-primary" id="btnRunAcfBasket">Run Basket Scan</button>
+            </div>
+          </div>
+
+          <div class="card table-section">
+            <div class="table-scroll">
+              <table class="data-table" id="acfBasketTable">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th class="num">Price</th>
+                    <th class="num">Fair Value</th>
+                    <th class="num">Upside</th>
+                    <th class="num">MC P(Underval)</th>
+                    <th>DDM Status</th>
+                    <th class="num">CCC (d)</th>
+                    <th class="num">Net Debt/EBITDA</th>
+                    <th class="num">5-Yr TSR</th>
+                    <th class="num">Score</th>
+                    <th>Signal</th>
+                  </tr>
+                </thead>
+                <tbody id="acfBasketBody">
+                  <tr><td colspan="11" class="empty-state">Click "Run Basket Scan" to rank stocks using SEC 10-K + market data.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: PERFORMANCE LAB -->
+        <section class="tab-panel" id="tab-analytics">
+          <div class="page-head">
+            <div>
+              <h1>Performance Lab — 1–2 Month Strategy Edge</h1>
+              <p class="muted">Compare win rates and average profits across your Teacher Strategy filters over time.</p>
+            </div>
+            <button class="ctrl-btn-primary" id="btnRefreshOutcomesAnalytics">Update Realized Outcomes</button>
+          </div>
+          <div class="kpi-row" id="analyticsSummaryCards"></div>
+          <div class="analytics-grid" id="analyticsFactorGrid"></div>
+          <div class="analytics-extremes-grid" id="analyticsExtremesGrid"></div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Stock Intelligence Drawer -->
+  <aside class="drawer-backdrop hidden" id="stockDrawerBackdrop">
+    <div class="drawer" id="stockDrawer">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-ticker-line">
+            <span class="drawer-ticker" id="drawerTicker">—</span>
+            <span class="badge" id="drawerExchange">—</span>
+            <span class="badge" id="drawerTiming">—</span>
+            <span class="badge" id="drawerStatus">—</span>
+          </div>
+          <div class="drawer-company" id="drawerCompany">Loading...</div>
+        </div>
+        <div class="drawer-header-actions">
+          <button class="ctrl-btn-primary" id="btnDrawerRunAcf" style="padding:6px 11px;font-size:12px;">Deep ACF 10-K Valuation</button>
+          <a class="ctrl-btn" id="drawerTvLink" href="#" target="_blank" style="padding:6px 10px;font-size:12px;">TradingView ↗</a>
+          <button class="icon-btn-subtle" id="btnCloseDrawer" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="drawer-body" id="drawerBody">
+        <div class="chart-box">
+          <div class="chart-header">
+            <span>Daily Price + <strong>EMA 200</strong> (180 Trading Days)</span>
+            <span class="mono muted" id="drawerChartMeta"></span>
+          </div>
+          <div id="tvChartContainer" class="tv-chart-container"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Teacher Strategy Checklist</h3>
+          <div class="rule-chips" id="drawerRuleChips"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Technical &amp; Volatility Snapshot</h3>
+          <div class="metric-grid" id="drawerTechGrid"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Background Financial Analysis</h3>
+          <div class="metric-grid" id="drawerFinGrid"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Historical Earnings Reports &amp; Price Reactions</h3>
+          <div class="mini-table-wrap" id="drawerPastEarnings"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Strategy Rules Modal -->
+  <div class="modal-backdrop hidden" id="settingsModalBackdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2>Teacher Strategy Filter Rules</h2>
+          <p class="muted">Adjust filter thresholds anytime. Scanner &amp; PASS verdicts re-evaluate immediately.</p>
+        </div>
+        <button class="icon-btn-subtle" id="btnCloseSettings">✕</button>
+      </div>
+      <form id="settingsForm" class="modal-body">
+        <div class="preset-bar">
+          <span class="muted">Quick Presets:</span>
+          <button type="button" class="ctrl-btn" data-preset="base">Teacher's Base</button>
+          <button type="button" class="ctrl-btn" data-preset="strict">Strict High-Conviction</button>
+          <button type="button" class="ctrl-btn" data-preset="wide">Wide Discovery</button>
+        </div>
+        <div class="form-grid">
+          <label>Lookahead Trading Days<input type="number" name="lookahead_days" min="1" max="14" step="1" /></label>
+          <label>Min Price ($)<input type="number" name="min_price" step="0.5" /></label>
+          <label>Max Price ($)<input type="number" name="max_price" step="10" /></label>
+          <label>RSI Min<input type="number" name="rsi_min" step="1" /></label>
+          <label>RSI Max<input type="number" name="rsi_max" step="1" /></label>
+          <label>ADX Min<input type="number" name="adx_min" step="1" /></label>
+          <label>ADX Max<input type="number" name="adx_max" step="1" /></label>
+          <label>DMI Min (DI+ - DI-)<input type="number" name="dmi_min" step="1" /></label>
+          <label>DMI Max (DI+ - DI-)<input type="number" name="dmi_max" step="1" /></label>
+          <label>Rel Volume GOOD Threshold (x)<input type="number" name="rel_vol_good_threshold" step="0.1" /></label>
+          <label>Min Earnings Volatility (%)<input type="number" name="min_earnings_vol" step="0.5" /></label>
+          <label>Max Weekly Volatility (%)<input type="number" name="max_weekly_vol" step="0.5" /></label>
+          <label>Min Inst Ownership (%)<input type="number" name="min_inst_ownership" step="1" /></label>
+          <label>Max Short Float (%)<input type="number" name="max_short_float" step="0.5" /></label>
+          <label>Min Perf Others (out of 6)<input type="number" name="min_perf_others" min="0" max="6" step="1" /></label>
+        </div>
+        <div class="checkbox-row">
+          <label class="toggle-inline"><input type="checkbox" name="require_above_ema200" /><span>Strictly require Price &gt; EMA 200</span></label>
+          <label class="toggle-inline"><input type="checkbox" name="require_good_rel_vol" /><span>Strictly require Relative Volume = GOOD</span></label>
+          <label class="toggle-inline"><input type="checkbox" name="auto_save_history" /><span>Auto-save filtered PASS scans into History DB</span></label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="ctrl-btn" id="btnCancelSettings">Cancel</button>
+          <button type="submit" class="ctrl-btn-primary">Save &amp; Re-Evaluate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Journal Modal -->
+  <div class="modal-backdrop hidden" id="journalModalBackdrop">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="journalModalTitle">Trade Journal</h2>
+          <p class="muted" id="journalModalSub"></p>
+        </div>
+        <button class="icon-btn-subtle" id="btnCloseJournal">✕</button>
+      </div>
+      <form id="journalForm" class="modal-body">
+        <input type="hidden" name="record_id" />
+        <label class="toggle-inline"><input type="checkbox" name="user_taken" /><span>I took this trade</span></label>
+        <div class="form-grid" style="margin-top:12px;grid-template-columns:1fr 1fr;">
+          <label>My Entry Price ($)<input type="number" name="user_entry_price" step="0.01" /></label>
+          <label>My Exit Price ($)<input type="number" name="user_exit_price" step="0.01" /></label>
+        </div>
+        <label style="display:block;margin-top:12px;">Trade Notes
+          <textarea name="user_notes" rows="4" class="textarea-input" placeholder="Why did you take or skip this setup?"></textarea>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="ctrl-btn" id="btnCancelJournal">Cancel</button>
+          <button type="submit" class="ctrl-btn-primary">Save Journal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

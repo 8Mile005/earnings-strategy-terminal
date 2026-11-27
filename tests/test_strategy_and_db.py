@@ -1,0 +1,127 @@
+"""Tests for indicator math, strategy evaluation, and SQLite history persistence."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from backend import database as db
+from backend.indicators import compute_all_indicators
+from backend.strategy import evaluate_strategy
+
+
+def test_indicators_and_strategy():
+    dates = pd.bdate_range(end="2026-11-24", periods=260)
+    rng = np.random.default_rng(42)
+    returns = rng.normal(0.0008, 0.012, size=len(dates))
+    close = 100.0 * np.cumprod(1.0 + returns)
+    high = close * (1.0 + rng.uniform(0.003, 0.015, size=len(dates)))
+    low = close * (1.0 - rng.uniform(0.003, 0.015, size=len(dates)))
+    open_p = (high + low) / 2.0
+    vol = rng.integers(1_000_000, 2_500_000, size=len(dates))
+    vol[-1] = 3_200_000  # High relative volume
+
+    df = pd.DataFrame(
+        {"Open": open_p, "High": high, "Low": low, "Close": close, "Volume": vol},
+        index=dates,
+    )
+    metrics = compute_all_indicators(df, past_earnings_dates=["2026-08-19", "2026-05-19"], rel_vol_threshold=1.0)
+    assert metrics["price"] > 0
+    assert metrics["ema_200"] is not None
+    assert 0 <= metrics["rsi"] <= 100
+    assert metrics["adx"] is not None
+    assert metrics["dmi"] is not None
+    assert metrics["rel_vol_label"] == "GOOD"
+    assert 0 <= metrics["perf_others_score"] <= 6
+
+    stock = {
+        "ticker": "TEST",
+        "earnings_date": "2026-11-26",
+        "days_before_earnings": 1,
+        "report_timing": "AMC",
+        "inst_ownership": 75.0,
+        "short_float": 2.5,
+        "shares_float": 150.0,
+        **metrics,
+    }
+    evaluated = evaluate_strategy(stock, db.DEFAULT_STRATEGY_SETTINGS)
+    assert evaluated["strategy_status"] in ("PASS", "WATCHLIST", "FAIL")
+    assert evaluated["strategy_max_score"] > 0
+
+
+def test_sqlite_history_and_analytics(tmp_path):
+    orig_db = db.DB_PATH
+    orig_dir = db.DATA_DIR
+    db.DATA_DIR = tmp_path
+    db.DB_PATH = tmp_path / "test.db"
+    try:
+        db.init_db()
+        rec = {
+            "earnings_date": "2026-11-26",
+            "days_before_earnings": 1,
+            "report_timing": "BMO",
+            "ticker": "PANW",
+            "company_name": "Palo Alto Networks",
+            "exchange": "NASDAQ",
+            "sector": "Technology",
+            "price": 334.11,
+            "perf_quarter": 5.47,
+            "earnings_volatility": 15.08,
+            "dmi": 3.0,
+            "adx": 18.61,
+            "rsi": 55.41,
+            "rel_vol_ratio": 1.35,
+            "rel_vol_label": "GOOD",
+            "volatility_weekly": 2.09,
+            "ema_200": 296.37,
+            "above_ema_200": True,
+            "shares_float": 319.97,
+            "inst_ownership": 78.61,
+            "short_float": 3.48,
+            "perf_others_score": 5,
+            "perf_others_total": 6,
+            "strategy_score": 10,
+            "strategy_max_score": 11,
+            "strategy_status": "PASS",
+            "passed_rules": ["Price Range", "RSI Zone"],
+            "failed_rules": [],
+        }
+        run_id = db.save_scan_snapshot("2026-11-25", "2026-12-03", [rec], db.DEFAULT_STRATEGY_SETTINGS)
+        assert run_id > 0
+        rows = db.query_history()
+        assert len(rows) == 1
+        rec_id = rows[0]["id"]
+        db.update_record_outcome(
+            rec_id,
+            {
+                "pre_earnings_close": 345.0,
+                "post_1d_close": 360.0,
+                "post_5d_close": 365.0,
+                "post_30d_close": 380.0,
+                "latest_price": 380.0,
+                "pre_earnings_return_pct": 3.26,
+                "post_1d_return_pct": 7.75,
+                "post_5d_return_pct": 9.25,
+                "current_return_pct": 13.73,
+            },
+        )
+        updated_journal = db.update_record_journal(rec_id, user_taken=True, user_entry_price=334.11, user_notes="Clean BMO setup")
+        assert updated_journal["user_taken"] == 1
+        analytics = db.compute_analytics()
+        assert analytics["total_records"] == 1
+        assert analytics["overall_pre_earnings"]["win_rate"] == 100.0
+    finally:
+        db.DB_PATH = orig_db
+        db.DATA_DIR = orig_dir
+
+
+if __name__ == "__main__":
+    import tempfile
+    test_indicators_and_strategy()
+    with tempfile.TemporaryDirectory() as td:
+        test_sqlite_history_and_analytics(Path(td))
+    print("ALL TESTS PASSED")

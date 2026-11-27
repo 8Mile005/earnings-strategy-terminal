@@ -1,0 +1,1295 @@
+/* EarningsEdge + ACF 10-K Unified Dark Dashboard */
+
+const state = {
+  activeTab: "dashboard",
+  stocks: [],
+  settings: {},
+  summary: {},
+  history: [],
+  analytics: null,
+  // Default strictly to PASS ONLY & Today + Tomorrow (0-1d)
+  dashWindow: "0-1",
+  dashTiming: "ALL",
+  leadFilter: "0-1",
+  statusFilter: "PASS",
+  scannerTiming: "ALL",
+  searchQuery: "",
+  sortField: "days_before_earnings",
+  sortAsc: true,
+  chartInstance: null,
+  currentDrawerTicker: null,
+  acfLoadedOnce: false,
+};
+
+const PRESETS = {
+  base: {
+    preset_name: "Teacher's Base Strategy",
+    lookahead_days: 7,
+    min_price: 5,
+    max_price: 2000,
+    rsi_min: 35,
+    rsi_max: 65,
+    adx_min: 12,
+    adx_max: 45,
+    dmi_min: -15,
+    dmi_max: 15,
+    rel_vol_good_threshold: 1.0,
+    min_earnings_vol: 3.0,
+    max_weekly_vol: 10.0,
+    min_inst_ownership: 30,
+    max_short_float: 15,
+    min_perf_others: 3,
+    require_above_ema200: false,
+    require_good_rel_vol: false,
+    auto_save_history: true,
+  },
+  strict: {
+    preset_name: "Strict High-Conviction",
+    lookahead_days: 7,
+    min_price: 15,
+    max_price: 1500,
+    rsi_min: 42,
+    rsi_max: 60,
+    adx_min: 14,
+    adx_max: 32,
+    dmi_min: -5,
+    dmi_max: 10,
+    rel_vol_good_threshold: 1.05,
+    min_earnings_vol: 5.0,
+    max_weekly_vol: 5.5,
+    min_inst_ownership: 55,
+    max_short_float: 8,
+    min_perf_others: 4,
+    require_above_ema200: true,
+    require_good_rel_vol: true,
+    auto_save_history: true,
+  },
+  wide: {
+    preset_name: "Wide Discovery",
+    lookahead_days: 7,
+    min_price: 2,
+    max_price: 5000,
+    rsi_min: 25,
+    rsi_max: 75,
+    adx_min: 8,
+    adx_max: 55,
+    dmi_min: -25,
+    dmi_max: 25,
+    rel_vol_good_threshold: 0.85,
+    min_earnings_vol: 1.5,
+    max_weekly_vol: 15.0,
+    min_inst_ownership: 10,
+    max_short_float: 25,
+    min_perf_others: 2,
+    require_above_ema200: false,
+    require_good_rel_vol: false,
+    auto_save_history: true,
+  },
+};
+
+// Formatters
+const fmtPrice = (v) => (v == null ? "—" : `$${Number(v).toFixed(2)}`);
+const fmtMoney = (v) => (v == null ? "—" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const fmtMM = (v) => (v == null ? "—" : "$" + Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 }) + "M");
+const fmtPct = (v, showPlus = true) => {
+  if (v == null) return "—";
+  const n = Number(v);
+  const sign = showPlus && n > 0 ? "+" : "";
+  return `${sign}${n.toFixed(2)}%`;
+};
+const fmtAcfPct = (v, signed = false) => {
+  if (v == null) return "N/A";
+  const p = (Number(v) * 100).toFixed(2) + "%";
+  return signed && Number(v) > 0 ? "+" + p : p;
+};
+const fmtNum = (v, dec = 2) => (v == null ? "—" : Number(v).toFixed(dec));
+const fmtCap = (v) => {
+  if (v == null) return "—";
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}T`;
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
+  return `$${Number(v).toLocaleString()}`;
+};
+const pctClass = (v) => (v == null ? "muted" : Number(v) > 0 ? "text-emerald" : Number(v) < 0 ? "text-rose" : "");
+
+function showToast(msg) {
+  const container = document.getElementById("toastContainer");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function apiFetch(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    let detail = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed.detail) detail = parsed.detail;
+    } catch (_) {}
+    throw new Error(detail || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// Sidebar & Tab Navigation
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".side-link[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  document.querySelectorAll(".side-sublink[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tab}`);
+  });
+
+  if (tab === "history") loadHistory();
+  if (tab === "analytics") loadAnalytics();
+  if (tab === "calendar") renderCalendar();
+  if (tab === "scanner") renderScannerTable();
+  if (tab === "acf" && !state.acfLoadedOnce) {
+    state.acfLoadedOnce = true;
+    runAcfAnalyze();
+  }
+}
+
+document.querySelectorAll("[data-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+document.getElementById("btnToggleSidebar").addEventListener("click", () => {
+  document.getElementById("appShell").classList.toggle("collapsed");
+});
+
+document.getElementById("btnFinAccordion").addEventListener("click", (e) => {
+  const btn = e.currentTarget;
+  const open = btn.getAttribute("aria-expanded") === "true";
+  btn.setAttribute("aria-expanded", String(!open));
+  document.getElementById("finAccordionBody").classList.toggle("hidden", open);
+});
+
+// Live Scan
+async function runScan(forceRefresh = true) {
+  const btn = document.getElementById("btnRunScan");
+  const lbl = document.getElementById("btnRunScanLabel");
+  btn.disabled = true;
+  lbl.textContent = "Scanning...";
+  document.getElementById("scanStatusText").textContent = "Scanning NYSE / NASDAQ / AMEX...";
+
+  try {
+    const data = await apiFetch("/api/scan", {
+      method: "POST",
+      body: JSON.stringify({ force_refresh: forceRefresh, only_save_passed: true }),
+    });
+    state.stocks = data.stocks || [];
+    state.summary = data.summary || {};
+    state.settings = data.settings || {};
+
+    renderAllDashViews();
+    refreshHealthBadge();
+    const today1dPass = state.stocks.filter(
+      (s) => s.strategy_status === "PASS" && (s.days_before_earnings === 0 || s.days_before_earnings === 1)
+    ).length;
+    showToast(`Scan complete: ${today1dPass} PASS setups for Today & Tomorrow (${state.summary.passed || 0} total PASS)`);
+  } catch (err) {
+    showToast(`Scan error: ${err.message}`);
+    document.getElementById("scanStatusText").textContent = "Scan error";
+  } finally {
+    btn.disabled = false;
+    lbl.textContent = "Run Live Scan";
+  }
+}
+
+async function refreshHealthBadge() {
+  try {
+    const h = await apiFetch("/api/health");
+    document.getElementById("kpiHistoryCount").textContent = h.history_count ?? 0;
+    document.getElementById("navHistoryBadge").textContent = h.history_count ?? 0;
+  } catch (_) {}
+}
+
+function renderAllDashViews() {
+  updateDashboardMetrics();
+  renderDashTable();
+  renderScannerTable();
+  renderCalendar();
+}
+
+function filterByWindow(list, win) {
+  if (win === "0-1") return list.filter((s) => s.days_before_earnings === 0 || s.days_before_earnings === 1);
+  if (win === "1") return list.filter((s) => s.days_before_earnings === 1);
+  if (win === "0") return list.filter((s) => s.days_before_earnings === 0);
+  return list;
+}
+
+function updateDashboardMetrics() {
+  const today1dAll = state.stocks.filter((s) => s.days_before_earnings === 0 || s.days_before_earnings === 1);
+  const today1dPass = today1dAll.filter((s) => s.strategy_status === "PASS");
+  const tomorrowAll = state.stocks.filter((s) => s.days_before_earnings === 1);
+  const tomorrowPass = tomorrowAll.filter((s) => s.strategy_status === "PASS");
+  const todayAll = state.stocks.filter((s) => s.days_before_earnings === 0);
+  const todayPass = todayAll.filter((s) => s.strategy_status === "PASS");
+
+  document.getElementById("navTodayTomorrowBadge").textContent = today1dPass.length;
+  document.getElementById("bellDot").classList.toggle("hidden", today1dPass.length === 0);
+
+  document.getElementById("kpiFilteredToday1d").textContent = today1dPass.length;
+  const passPctToday1d = today1dAll.length ? Math.round((today1dPass.length / today1dAll.length) * 100) : 0;
+  document.getElementById("kpiPassRateBadge").textContent = `${passPctToday1d}% PASS`;
+  document.getElementById("kpiFilteredSub").textContent = `from ${today1dAll.length} reporting Today + 1D`;
+
+  const tomBmo = tomorrowPass.filter((s) => s.report_timing === "BMO").length;
+  const tomAmc = tomorrowPass.filter((s) => s.report_timing === "AMC").length;
+  document.getElementById("kpiTomorrowPass").textContent = tomorrowPass.length;
+  document.getElementById("kpiTomorrowSplitPill").textContent = `BMO ${tomBmo} / AMC ${tomAmc}`;
+  document.getElementById("kpiTomorrowSub").textContent = `out of ${tomorrowAll.length} reporting tomorrow`;
+
+  const todBmo = todayPass.filter((s) => s.report_timing === "BMO").length;
+  const todAmc = todayPass.filter((s) => s.report_timing === "AMC").length;
+  document.getElementById("kpiTodayPass").textContent = todayPass.length;
+  document.getElementById("kpiTodaySplitPill").textContent = `BMO ${todBmo} / AMC ${todAmc}`;
+  document.getElementById("kpiTodaySub").textContent = `out of ${todayAll.length} reporting today`;
+
+  const s = state.summary;
+  document.getElementById("scanStatusText").textContent = s.scanned_at
+    ? `Scanned ${s.scanned_at} · ${state.settings.preset_name || "Base"}`
+    : "Ready";
+
+  // Bento Headline & Sub-Strip (based on active dashWindow, PASS only)
+  const activePass = filterByWindow(state.stocks, state.dashWindow).filter((x) => x.strategy_status === "PASS");
+  const avgScore = activePass.length
+    ? (activePass.reduce((acc, x) => acc + (x.strategy_score || 0), 0) / activePass.length).toFixed(1)
+    : "—";
+  document.getElementById("bentoHeadlineStat").textContent = `${activePass.length} Setups`;
+  document.getElementById("bentoAvgScorePill").textContent = `Avg Score ${avgScore}/11`;
+
+  document.getElementById("segBmo").textContent = activePass.filter((x) => x.report_timing === "BMO").length;
+  document.getElementById("segAmc").textContent = activePass.filter((x) => x.report_timing === "AMC").length;
+  document.getElementById("segEma").textContent = activePass.filter((x) => x.above_ema_200 === true).length;
+
+  renderBentoTrendChart();
+  renderActiveDaysBarChart();
+  renderPassRateGauge();
+}
+
+function renderBentoTrendChart() {
+  const box = document.getElementById("bentoTrendChart");
+  const byDay = {};
+  for (const s of state.stocks) {
+    const d = s.earnings_date;
+    if (!d) continue;
+    if (!byDay[d]) byDay[d] = { total: 0, passed: 0 };
+    byDay[d].total += 1;
+    if (s.strategy_status === "PASS") byDay[d].passed += 1;
+  }
+  const dates = Object.keys(byDay).sort().slice(0, 7);
+  if (dates.length < 2) {
+    box.innerHTML = `<div class="empty-state" style="padding:50px;">Not enough dates to plot chart</div>`;
+    return;
+  }
+
+  const w = 620, h = 165, pl = 34, pr = 16, pt = 14, pb = 26;
+  const pw = w - pl - pr, ph = h - pt - pb;
+  const maxVal = Math.max(...dates.map((d) => byDay[d].total), 5);
+
+  const x = (i) => pl + (i / (dates.length - 1)) * pw;
+  const y = (v) => pt + ph - (v / maxVal) * ph;
+
+  const passPts = dates.map((d, i) => [x(i), y(byDay[d].passed)]);
+  const totPts = dates.map((d, i) => [x(i), y(byDay[d].total)]);
+
+  const linePass = passPts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ");
+  const lineTot = totPts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ");
+  const areaPass = `M ${passPts[0][0].toFixed(1)},${(pt + ph).toFixed(1)} ` +
+    passPts.map((p) => `L ${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ") +
+    ` L ${passPts[passPts.length - 1][0].toFixed(1)},${(pt + ph).toFixed(1)} Z`;
+
+  let grid = "";
+  for (let k = 0; k <= 3; k++) {
+    const val = (k / 3) * maxVal;
+    const yy = y(val);
+    grid += `<line x1="${pl}" y1="${yy.toFixed(1)}" x2="${pl + pw}" y2="${yy.toFixed(1)}" stroke="rgba(148,163,184,0.1)" stroke-width="1"/>`;
+    grid += `<text x="${pl - 6}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${Math.round(val)}</text>`;
+  }
+
+  const xLabels = dates.map((d, i) =>
+    `<text x="${x(i).toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="10" fill="#64748b">${d.slice(5)}</text>`
+  ).join("");
+
+  box.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+      <defs>
+        <linearGradient id="passGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <path d="${areaPass}" fill="url(#passGrad)"/>
+      <polyline fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 4" points="${lineTot}"/>
+      <polyline fill="none" stroke="#3b82f6" stroke-width="2.4" points="${linePass}"/>
+      ${passPts.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.2" fill="#3b82f6" stroke="#111827" stroke-width="1.5"/>`).join("")}
+      ${xLabels}
+    </svg>`;
+}
+
+function renderActiveDaysBarChart() {
+  const box = document.getElementById("activeDaysChart");
+  const byDay = {};
+  for (const s of state.stocks) {
+    if (s.strategy_status !== "PASS" || !s.earnings_date) continue;
+    byDay[s.earnings_date] = (byDay[s.earnings_date] || 0) + 1;
+  }
+  const dates = Object.keys(byDay).sort().slice(0, 7);
+  if (!dates.length) {
+    box.innerHTML = `<div class="empty-state" style="padding:35px;">No PASS setups</div>`;
+    return;
+  }
+  const maxC = Math.max(...dates.map((d) => byDay[d]), 1);
+  const w = 320, h = 140, pt = 20, pb = 24, pl = 10, pr = 10;
+  const pw = w - pl - pr, ph = h - pt - pb;
+  const slot = pw / dates.length;
+  const bw = Math.min(26, slot * 0.62);
+
+  let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">`;
+  dates.forEach((d, i) => {
+    const cnt = byDay[d];
+    const isPeak = cnt === maxC;
+    const bh = Math.max(8, (cnt / maxC) * ph);
+    const bx = pl + i * slot + (slot - bw) / 2;
+    const by = pt + ph - bh;
+    const fill = isPeak ? "#3b82f6" : "#1e293b";
+    svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="6" fill="${fill}"/>`;
+    svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${(by - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="${isPeak ? "700" : "500"}" fill="${isPeak ? "#f8fafc" : "#64748b"}">${cnt}</text>`;
+    svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="9.5" fill="#64748b">${d.slice(5)}</text>`;
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+}
+
+function renderPassRateGauge() {
+  const box = document.getElementById("passRateGauge");
+  const winList = filterByWindow(state.stocks, state.dashWindow);
+  const passCount = winList.filter((s) => s.strategy_status === "PASS").length;
+  const pct = winList.length ? Math.round((passCount / winList.length) * 100) : 0;
+
+  const totalTicks = 28;
+  const activeTicks = Math.round((pct / 100) * totalTicks);
+  const cx = 130, cy = 112, r1 = 76, r2 = 96;
+  let ticks = "";
+  for (let i = 0; i < totalTicks; i++) {
+    const angle = Math.PI + (i / (totalTicks - 1)) * Math.PI;
+    const x1 = cx + Math.cos(angle) * r1;
+    const y1 = cy + Math.sin(angle) * r1;
+    const x2 = cx + Math.cos(angle) * r2;
+    const y2 = cy + Math.sin(angle) * r2;
+    const color = i < activeTicks ? "#10b981" : "#1e293b";
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="4.5" stroke-linecap="round"/>`;
+  }
+
+  box.innerHTML = `
+    <svg viewBox="0 0 260 128" width="240" height="122">
+      ${ticks}
+      <text x="${cx}" y="${cy - 18}" text-anchor="middle" font-size="28" font-weight="700" font-family="JetBrains Mono, monospace" fill="#f8fafc">${pct}%</text>
+      <text x="${cx}" y="${cy + 2}" text-anchor="middle" font-size="11" fill="#8b9bb4">${passCount} of ${winList.length} passed filters</text>
+    </svg>
+  `;
+}
+
+// Shared Row Renderer (15 Strategy Columns)
+function timingBadge(timing) {
+  if (timing === "BMO") return `<span class="badge badge-bmo">BMO</span>`;
+  if (timing === "AMC") return `<span class="badge badge-amc">AMC</span>`;
+  return `<span class="badge badge-tbd">TBD</span>`;
+}
+
+function statusBadge(status, score, maxScore) {
+  const sc = score != null ? ` ${score}/${maxScore}` : "";
+  if (status === "PASS") return `<span class="badge badge-pass">PASS${sc}</span>`;
+  if (status === "WATCHLIST") return `<span class="badge badge-watch">WATCH${sc}</span>`;
+  return `<span class="badge badge-fail">FAIL${sc}</span>`;
+}
+
+function renderPerfDots(score, total = 6) {
+  if (score == null) return `<span class="muted">—</span>`;
+  let dots = "";
+  for (let i = 1; i <= total; i++) dots += `<span class="dot ${i <= score ? "on" : ""}"></span>`;
+  return `<div class="dots-bar">${dots}<span class="mono" style="margin-left:5px;">${score}/${total}</span></div>`;
+}
+
+function renderStrategyRows(rows, tbodyEl, emptyMsg) {
+  if (!rows.length) {
+    tbodyEl.innerHTML = `<tr><td colspan="16" class="empty-state">${emptyMsg}</td></tr>`;
+    return;
+  }
+
+  tbodyEl.innerHTML = rows
+    .map((s) => {
+      const leadTag =
+        s.days_before_earnings === 1
+          ? `<span class="badge badge-tomorrow">1d before</span>`
+          : s.days_before_earnings === 0
+          ? `<span class="badge badge-watch">Today</span>`
+          : `<span class="muted mono" style="font-size:11px;">T-${s.days_before_earnings}d</span>`;
+
+      const emaArrow =
+        s.above_ema_200 === true
+          ? `<span class="text-emerald">▲</span>`
+          : s.above_ema_200 === false
+          ? `<span class="text-rose">▼</span>`
+          : "";
+
+      const relVolBadge =
+        s.rel_vol_label === "GOOD"
+          ? `<span class="badge badge-pass">GOOD ${s.rel_vol_ratio ?? ""}x</span>`
+          : s.rel_vol_label === "BAD"
+          ? `<span class="badge badge-fail">BAD ${s.rel_vol_ratio ?? ""}x</span>`
+          : `<span class="muted">—</span>`;
+
+      return `
+        <tr data-ticker="${s.ticker}" data-date="${s.earnings_date || ""}" data-timing="${s.report_timing || "TBD"}">
+          <td>
+            <div class="mono" style="font-size:12px;">${s.earnings_date || "—"}</div>
+            <div style="display:flex;gap:5px;margin-top:3px;align-items:center;">${timingBadge(s.report_timing)} ${leadTag}</div>
+          </td>
+          <td>
+            <div class="ticker-cell">
+              <div class="ticker-sym">${s.ticker} <span class="exch-tag">${s.exchange || "US"}</span></div>
+              <div class="company-sub">${s.company_name || ""}</div>
+            </div>
+          </td>
+          <td class="num">${fmtPrice(s.price)}</td>
+          <td class="num ${pctClass(s.perf_quarter)}">${fmtPct(s.perf_quarter)}</td>
+          <td class="num">${s.earnings_volatility != null ? `${s.earnings_volatility.toFixed(2)}%` : "—"}</td>
+          <td class="num ${s.dmi > 0 ? "text-emerald" : s.dmi < 0 ? "text-rose" : ""}">${s.dmi != null ? (s.dmi > 0 ? `+${s.dmi}` : s.dmi) : "—"}</td>
+          <td class="num">${fmtNum(s.adx, 2)}</td>
+          <td class="num">${fmtNum(s.rsi, 2)}</td>
+          <td>${relVolBadge}</td>
+          <td class="num">${s.volatility_weekly != null ? `${s.volatility_weekly.toFixed(2)}%` : "—"}</td>
+          <td class="num">${emaArrow} ${fmtPrice(s.ema_200)}</td>
+          <td class="num">${s.shares_float != null ? `${s.shares_float.toFixed(1)}M` : "—"}</td>
+          <td class="num">${s.inst_ownership != null ? `${s.inst_ownership.toFixed(1)}%` : "—"}</td>
+          <td class="num">${s.short_float != null ? `${s.short_float.toFixed(2)}%` : "—"}</td>
+          <td>${renderPerfDots(s.perf_others_score, s.perf_others_total || 6)}</td>
+          <td>${statusBadge(s.strategy_status, s.strategy_score, s.strategy_max_score)}</td>
+        </tr>`;
+    })
+    .join("");
+
+  tbodyEl.querySelectorAll("tr[data-ticker]").forEach((tr) => {
+    tr.addEventListener("click", () => {
+      openStockDrawer(tr.dataset.ticker, tr.dataset.date, tr.dataset.timing);
+    });
+  });
+}
+
+function sortList(list) {
+  return [...list].sort((a, b) => {
+    const av = a[state.sortField];
+    const bv = b[state.sortField];
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    if (typeof av === "string") return state.sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    return state.sortAsc ? av - bv : bv - av;
+  });
+}
+
+function applySearch(list) {
+  if (!state.searchQuery) return list;
+  const q = state.searchQuery.toLowerCase();
+  return list.filter(
+    (s) => (s.ticker || "").toLowerCase().includes(q) || (s.company_name || "").toLowerCase().includes(q)
+  );
+}
+
+// Dashboard Table: Strictly PASS ONLY + active dashWindow (defaults to Today & +1 Day)
+function renderDashTable() {
+  let rows = filterByWindow(state.stocks, state.dashWindow).filter((s) => s.strategy_status === "PASS");
+  if (state.dashTiming !== "ALL") rows = rows.filter((s) => s.report_timing === state.dashTiming);
+  rows = sortList(applySearch(rows));
+
+  const titleMap = {
+    "0-1": "Filtered Earnings Setups (Today & 1 Day Before — PASS Only)",
+    "1": "Filtered Earnings Setups (1 Day Before / Tomorrow — PASS Only)",
+    "0": "Filtered Earnings Setups (Reporting Today — PASS Only)",
+    "all": "Filtered Earnings Setups (Full 5–7 Day Window — PASS Only)",
+  };
+  document.getElementById("dashTableTitle").textContent = titleMap[state.dashWindow] || titleMap["0-1"];
+  renderStrategyRows(
+    rows,
+    document.getElementById("dashTableBody"),
+    "No companies passed all strategy filters for this Today/Tomorrow window. You can adjust rules or check the 5–7 Day Window."
+  );
+}
+
+// Scanner Tab Table (also defaults to Today & 1D + PASS Only)
+function renderScannerTable() {
+  let rows = filterByWindow(state.stocks, state.leadFilter);
+  if (state.statusFilter === "PASS") rows = rows.filter((s) => s.strategy_status === "PASS");
+  else if (state.statusFilter === "MATCHING") rows = rows.filter((s) => s.strategy_status === "PASS" || s.strategy_status === "WATCHLIST");
+  if (state.scannerTiming !== "ALL") rows = rows.filter((s) => s.report_timing === state.scannerTiming);
+  rows = sortList(applySearch(rows));
+
+  renderStrategyRows(
+    rows,
+    document.getElementById("scannerTableBody"),
+    "No companies match the active filters."
+  );
+}
+
+// Calendar View
+function renderCalendar() {
+  const grid = document.getElementById("calendarGrid");
+  const onlyPassed = document.getElementById("calOnlyPassed").checked;
+  const list = onlyPassed ? state.stocks.filter((s) => s.strategy_status === "PASS") : state.stocks;
+
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No PASS stocks in the upcoming 5–7 day calendar.</div>`;
+    return;
+  }
+
+  const byDate = {};
+  for (const s of list) {
+    const d = s.earnings_date || "Unknown";
+    if (!byDate[d]) byDate[d] = [];
+    byDate[d].push(s);
+  }
+
+  grid.innerHTML = Object.keys(byDate)
+    .sort()
+    .map((d) => {
+      const items = byDate[d];
+      const daysAway = items[0]?.days_before_earnings ?? 0;
+      const isTomorrow = daysAway === 1;
+      const bmo = items.filter((x) => x.report_timing === "BMO");
+      const amc = items.filter((x) => x.report_timing === "AMC");
+      const tbd = items.filter((x) => x.report_timing !== "BMO" && x.report_timing !== "AMC");
+
+      const grp = (title, arr) =>
+        !arr.length
+          ? ""
+          : `<div>
+              <div class="cal-session-label">${title} (${arr.length})</div>
+              <div style="display:flex;flex-direction:column;gap:5px;">
+                ${arr
+                  .map(
+                    (x) => `<div class="cal-item" data-ticker="${x.ticker}" data-date="${x.earnings_date}" data-timing="${x.report_timing}">
+                      <div><strong class="mono" style="color:#fff;">${x.ticker}</strong> <span class="muted" style="font-size:11px;">${fmtPrice(x.price)}</span></div>
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <span class="mono muted" style="font-size:11px;">RSI ${fmtNum(x.rsi, 0)}</span>
+                        ${statusBadge(x.strategy_status, x.strategy_score, x.strategy_max_score)}
+                      </div>
+                    </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
+
+      return `
+        <div class="cal-day-card ${isTomorrow ? "is-tomorrow" : ""}">
+          <div class="cal-day-head">
+            <div>
+              <div class="mono" style="font-weight:700;">${d}</div>
+              <div class="muted" style="font-size:11px;">${isTomorrow ? "1 Day Before (Tomorrow)" : daysAway === 0 ? "Reporting Today" : `${daysAway} Trading Days Ahead`}</div>
+            </div>
+            <span class="badge ${isTomorrow ? "badge-tomorrow" : "badge-tbd"}">${items.length} tickers</span>
+          </div>
+          <div class="cal-day-body">
+            ${grp("Pre-Market (BMO)", bmo)}
+            ${grp("After-Market (AMC)", amc)}
+            ${grp("Timing TBD", tbd)}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  grid.querySelectorAll(".cal-item").forEach((el) => {
+    el.addEventListener("click", () => openStockDrawer(el.dataset.ticker, el.dataset.date, el.dataset.timing));
+  });
+}
+
+// Stock Intelligence Drawer
+async function openStockDrawer(ticker, earningsDate, timing) {
+  state.currentDrawerTicker = ticker;
+  const backdrop = document.getElementById("stockDrawerBackdrop");
+  backdrop.classList.remove("hidden");
+  document.getElementById("drawerTicker").textContent = ticker;
+  document.getElementById("drawerCompany").textContent = "Loading chart & financial background...";
+  document.getElementById("drawerTvLink").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(ticker)}`;
+
+  try {
+    const q = new URLSearchParams();
+    if (earningsDate) q.set("earnings_date", earningsDate);
+    if (timing) q.set("timing", timing);
+    const d = await apiFetch(`/api/ticker/${encodeURIComponent(ticker)}?${q.toString()}`);
+
+    document.getElementById("drawerCompany").textContent = `${d.company_name || ticker} · ${d.sector || "N/A"} / ${d.industry || "N/A"}`;
+    document.getElementById("drawerExchange").textContent = d.exchange || "US";
+    document.getElementById("drawerExchange").className = "badge badge-tbd";
+
+    const tmBadge = document.getElementById("drawerTiming");
+    tmBadge.textContent = `${d.earnings_date || "Upcoming"} (${d.report_timing || "TBD"})`;
+    tmBadge.className = `badge ${d.report_timing === "BMO" ? "badge-bmo" : d.report_timing === "AMC" ? "badge-amc" : "badge-tbd"}`;
+
+    const stBadge = document.getElementById("drawerStatus");
+    stBadge.textContent = `${d.strategy_status} ${d.strategy_score}/${d.strategy_max_score}`;
+    stBadge.className = `badge ${d.strategy_status === "PASS" ? "badge-pass" : d.strategy_status === "WATCHLIST" ? "badge-watch" : "badge-fail"}`;
+
+    renderDrawerChart(d.candles || [], d.ema_200_series || []);
+    document.getElementById("drawerChartMeta").textContent = `Price ${fmtPrice(d.price)} | EMA 200 ${fmtPrice(d.ema_200)}`;
+
+    const chips = [
+      ...(d.passed_rules || []).map((r) => `<span class="badge badge-pass">✓ ${r}</span>`),
+      ...(d.failed_rules || []).map((r) => `<span class="badge badge-fail">✕ ${r}</span>`),
+    ];
+    document.getElementById("drawerRuleChips").innerHTML = chips.join("") || `<span class="muted">No rules evaluated</span>`;
+
+    const techItems = [
+      ["Price", fmtPrice(d.price)],
+      ["EMA 200", `${fmtPrice(d.ema_200)} (${d.above_ema_200 ? "Above" : "Below"})`],
+      ["RSI (14)", fmtNum(d.rsi, 2)],
+      ["ADX (14)", fmtNum(d.adx, 2)],
+      ["DMI (DI+ - DI-)", d.dmi != null ? `${d.dmi} (${d.di_plus}/${d.di_minus})` : "—"],
+      ["Relative Volume", `${d.rel_vol_label} (${d.rel_vol_ratio ?? "—"}x)`],
+      ["Earnings Vol", d.earnings_volatility != null ? `${d.earnings_volatility}%` : "—"],
+      ["Weekly Vol", d.volatility_weekly != null ? `${d.volatility_weekly}%` : "—"],
+      ["Perf Others", d.perf_others_score != null ? `${d.perf_others_score}/${d.perf_others_total}` : "—"],
+    ];
+    document.getElementById("drawerTechGrid").innerHTML = techItems
+      .map(([k, v]) => `<div class="metric-cell"><div class="m-label">${k}</div><div class="m-val">${v}</div></div>`)
+      .join("");
+
+    const finItems = [
+      ["Market Cap", fmtCap(d.market_cap)],
+      ["Trailing / Fwd P/E", `${fmtNum(d.pe_ratio, 1)} / ${fmtNum(d.forward_pe, 1)}`],
+      ["Revenue Growth", fmtPct(d.revenue_growth)],
+      ["Profit Margin", fmtPct(d.profit_margin)],
+      ["Operating Margin", fmtPct(d.operating_margin)],
+      ["Debt / Equity", fmtNum(d.debt_to_equity, 1)],
+      ["Free Cash Flow", fmtCap(d.free_cash_flow)],
+      ["Cash / Debt", `${fmtCap(d.total_cash)} / ${fmtCap(d.total_debt)}`],
+      ["Analyst Target", `${fmtPrice(d.target_mean_price)} (${d.recommendation || "—"})`],
+    ];
+    document.getElementById("drawerFinGrid").innerHTML = finItems
+      .map(([k, v]) => `<div class="metric-cell"><div class="m-label">${k}</div><div class="m-val">${v}</div></div>`)
+      .join("");
+
+    const pe = d.past_earnings || [];
+    document.getElementById("drawerPastEarnings").innerHTML = !pe.length
+      ? `<div style="padding:12px;" class="muted">No past earnings dates available.</div>`
+      : `<table class="data-table">
+          <thead><tr><th>Date</th><th class="num">EPS Est</th><th class="num">Reported</th><th class="num">Surprise %</th><th class="num">1D Move %</th></tr></thead>
+          <tbody>
+            ${pe
+              .map(
+                (r) => `<tr>
+                  <td class="mono">${r.date}</td>
+                  <td class="num">${r.eps_estimate ?? "—"}</td>
+                  <td class="num">${r.reported_eps ?? "—"}</td>
+                  <td class="num ${pctClass(r.surprise_pct)}">${fmtPct(r.surprise_pct)}</td>
+                  <td class="num ${pctClass(r.price_move_pct)}">${fmtPct(r.price_move_pct)}</td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>`;
+  } catch (err) {
+    document.getElementById("drawerCompany").textContent = `Error: ${err.message}`;
+  }
+}
+
+document.getElementById("btnDrawerRunAcf").addEventListener("click", () => {
+  if (!state.currentDrawerTicker) return;
+  document.getElementById("stockDrawerBackdrop").classList.add("hidden");
+  document.getElementById("acfSymInput").value = state.currentDrawerTicker;
+  document.getElementById("acfPeerInput").value = "";
+  state.acfLoadedOnce = true;
+  switchTab("acf");
+  runAcfAnalyze();
+});
+
+function renderDrawerChart(candles, emaSeries) {
+  const container = document.getElementById("tvChartContainer");
+  container.innerHTML = "";
+  if (state.chartInstance) {
+    state.chartInstance.remove();
+    state.chartInstance = null;
+  }
+  if (!window.LightweightCharts || !candles.length) {
+    container.innerHTML = `<div class="empty-state">Chart unavailable</div>`;
+    return;
+  }
+  const chart = LightweightCharts.createChart(container, {
+    layout: { background: { color: "#111827" }, textColor: "#94a3b8" },
+    grid: { vertLines: { color: "rgba(148,163,184,0.08)" }, horzLines: { color: "rgba(148,163,184,0.08)" } },
+    rightPriceScale: { borderColor: "rgba(148,163,184,0.2)" },
+    timeScale: { borderColor: "rgba(148,163,184,0.2)" },
+    width: container.clientWidth || 600,
+    height: 240,
+  });
+  state.chartInstance = chart;
+  const candleSeries = chart.addCandlestickSeries({
+    upColor: "#10b981",
+    downColor: "#f43f5e",
+    borderVisible: false,
+    wickUpColor: "#10b981",
+    wickDownColor: "#f43f5e",
+  });
+  candleSeries.setData(candles);
+  if (emaSeries.length) {
+    const emaLine = chart.addLineSeries({ color: "#3b82f6", lineWidth: 2, title: "EMA 200" });
+    emaLine.setData(emaSeries);
+  }
+  chart.timeScale().fitContent();
+}
+
+document.getElementById("btnCloseDrawer").addEventListener("click", () => document.getElementById("stockDrawerBackdrop").classList.add("hidden"));
+document.getElementById("stockDrawerBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "stockDrawerBackdrop") e.target.classList.add("hidden");
+});
+
+// ==========================================
+// ACF 10-K VALUATION ENGINE (from acf-stock-analyzer)
+// ==========================================
+function acfSignalClass(sig) {
+  if ((sig || "").includes("BUY")) return "badge-pass";
+  if ((sig || "").includes("WATCHLIST")) return "badge-watch";
+  return "badge-fail";
+}
+
+function renderAcfPriceChart(m) {
+  const box = document.getElementById("acfPriceChart");
+  const pts = m.statements.daily_prices || [];
+  if (pts.length < 5) {
+    box.innerHTML = `<div class="muted" style="padding:40px;text-align:center;">Daily price series unavailable. Live Price: ${fmtMoney(m.live_price)}</div>`;
+    return;
+  }
+  const closes = pts.map((p) => p[1]);
+  const w = 560, h = 210, pl = 48, pr = 16, pt = 14, pb = 28;
+  const pw = w - pl - pr, ph = h - pt - pb;
+  const sma50Line = closes.map((_, i) => {
+    const sl = closes.slice(Math.max(0, i - 49), i + 1);
+    return sl.reduce((a, b) => a + b, 0) / sl.length;
+  });
+  const allY = [...closes, m.technicals.sma200 || closes[0]];
+  const mn = Math.min(...allY) * 0.96, mx = Math.max(...allY) * 1.04;
+  const rng = mx - mn || 1;
+  const xMap = (i) => pl + (i / (closes.length - 1)) * pw;
+  const yMap = (v) => pt + ph - ((v - mn) / rng) * ph;
+  const pLine = closes.map((v, i) => `${xMap(i).toFixed(1)},${yMap(v).toFixed(1)}`).join(" ");
+  const sLine = sma50Line.map((v, i) => `${xMap(i).toFixed(1)},${yMap(v).toFixed(1)}`).join(" ");
+  const y200 = yMap(m.technicals.sma200);
+
+  let grid = "";
+  for (let k = 0; k <= 4; k++) {
+    const val = mn + (k / 4) * rng;
+    const yy = yMap(val);
+    grid += `<line x1="${pl}" y1="${yy.toFixed(1)}" x2="${pl + pw}" y2="${yy.toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>`;
+    grid += `<text x="${pl - 6}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#8b9bb4">$${val.toFixed(0)}</text>`;
+  }
+  box.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+      ${grid}
+      <line x1="${pl}" y1="${y200.toFixed(1)}" x2="${pl + pw}" y2="${y200.toFixed(1)}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4 3"/>
+      <polyline fill="none" stroke="#3b82f6" stroke-width="1.5" stroke-dasharray="2 2" points="${sLine}"/>
+      <polyline fill="none" stroke="#10b981" stroke-width="2.2" points="${pLine}"/>
+      <text x="${pl + 4}" y="${h - 6}" font-size="10.5" fill="#10b981">— Price ($${m.live_price})</text>
+      <text x="${pl + 135}" y="${h - 6}" font-size="10.5" fill="#3b82f6">-- 50-DMA ($${m.technicals.sma50})</text>
+      <text x="${pl + 275}" y="${h - 6}" font-size="10.5" fill="#f59e0b">-- 200-DMA ($${m.technicals.sma200})</text>
+    </svg>`;
+}
+
+function renderAcfMCChart(m) {
+  const box = document.getElementById("acfMcChart");
+  const bins = m.monte_carlo.bins || [];
+  if (!bins.length) return;
+  const w = 560, h = 210, pl = 40, pr = 12, pt = 14, pb = 28;
+  const pw = w - pl - pr, ph = h - pt - pb;
+  const maxC = Math.max(...bins.map((b) => b.count), 1);
+  const cw = pw / bins.length;
+  let svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">`;
+  for (let k = 0; k <= 4; k++) {
+    const c = (k / 4) * maxC;
+    const yy = pt + ph - (c / maxC) * ph;
+    svg += `<line x1="${pl}" y1="${yy.toFixed(1)}" x2="${pl + pw}" y2="${yy.toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>`;
+    svg += `<text x="${pl - 5}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#8b9bb4">${c.toFixed(0)}</text>`;
+  }
+  bins.forEach((b, i) => {
+    const bw = cw * 0.82;
+    const bx = pl + i * cw + (cw - bw) / 2;
+    const bh = (b.count / maxC) * ph;
+    const by = pt + ph - bh;
+    const col = b.to >= m.live_price ? "#10b981" : "#f43f5e";
+    svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${col}"/>`;
+    if (i % 2 === 0 || i === bins.length - 1) {
+      svg += `<text x="${(bx + bw / 2).toFixed(1)}" y="${pt + ph + 14}" text-anchor="middle" font-size="9.5" fill="#8b9bb4">$${b.to.toFixed(0)}</text>`;
+    }
+  });
+  svg += `</svg>`;
+  box.innerHTML = svg;
+  document.getElementById("acfMcStats").textContent = `Mean FV: ${fmtMoney(m.monte_carlo.mean)} | 5th–95th Pct: ${fmtMoney(m.monte_carlo.p5)} – ${fmtMoney(m.monte_carlo.p95)} | Green >= ${fmtMoney(m.live_price)}`;
+}
+
+function renderAcfAnalysis(payload) {
+  const m = payload.main;
+  const p = payload.peer;
+  document.getElementById("acfSourceTag").textContent = m.source;
+  document.getElementById("acfCompanyTitle").textContent = `${m.symbol} — ${m.name}`;
+  const badge = document.getElementById("acfSignalBadge");
+  badge.textContent = m.signal;
+  badge.className = "badge " + acfSignalClass(m.signal);
+  document.getElementById("acfTotalScore").textContent = m.score.toFixed(1);
+  document.getElementById("acfActionSummary").textContent = m.action_summary;
+
+  document.getElementById("acfKpiPrice").textContent = fmtMoney(m.live_price);
+  document.getElementById("acfKpiFV").textContent = fmtMoney(m.valuation.blended_fv);
+  const up = document.getElementById("acfKpiUpside");
+  up.textContent = fmtAcfPct(m.valuation.upside, true);
+  up.className = "m-val " + (m.valuation.upside >= 0.08 ? "text-emerald" : m.valuation.upside >= 0 ? "text-amber" : "text-rose");
+  document.getElementById("acfKpiMCProb").textContent = fmtAcfPct(m.monte_carlo.prob_undervalued);
+  document.getElementById("acfKpiWacc").textContent = fmtAcfPct(m.lo3.wacc);
+  const tsr = document.getElementById("acfKpiTSR");
+  tsr.textContent = fmtAcfPct(m.lo1.tsr_cagr, true);
+  tsr.className = "m-val " + (m.lo1.tsr_cagr >= m.lo3.re ? "text-emerald" : "text-amber");
+
+  document.getElementById("acfTpTrend").textContent = m.technicals.trend_state;
+  document.getElementById("acfTpMAs").textContent = `${fmtMoney(m.technicals.sma50)} / ${fmtMoney(m.technicals.sma200)}`;
+  document.getElementById("acfTpRsi").textContent = `${m.technicals.rsi14} / ${fmtAcfPct(m.technicals.drawdown_52w, true)}`;
+  document.getElementById("acfTpSize").textContent = `${m.trade_plan.position_size_pct}% max equity`;
+  document.getElementById("acfTpStop").textContent = fmtMoney(m.trade_plan.stop_loss);
+  document.getElementById("acfTpTarget").textContent = fmtMoney(m.trade_plan.target_exit);
+  document.getElementById("acfTpRR").textContent = `${m.trade_plan.risk_reward}x`;
+
+  const pillarDefs = [
+    ["1. Capital Allocation & Shareholder TSR (W1–W2)", m.pillars.quality_value, 20],
+    ["2. Working Capital Velocity & Liquidity (W3–W4)", m.pillars.working_capital, 20],
+    ["3. Solvency & Financial Risk Guardrail (W5, W7–W8)", m.pillars.solvency_risk, 20],
+    ["4. Blended DCF/DDM/Multiple + Monte Carlo (W6)", m.pillars.valuation_mc, 25],
+    ["5. Long-Only Technical Entry Trend", m.pillars.technical_trend, 15],
+  ];
+  document.getElementById("acfPillarsContainer").innerHTML = pillarDefs
+    .map(([lbl, val, mx]) => `
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;"><span>${lbl}</span><strong class="mono">${val} / ${mx}</strong></div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, (val / mx) * 100)}%"></div></div>
+      </div>`)
+    .join("");
+
+  document.getElementById("acfDdmAlert").textContent = m.valuation.ddm_note;
+  document.getElementById("acfValDCF").textContent = fmtMoney(m.valuation.dcf_per_share);
+  document.getElementById("acfWDCF").textContent = `Weight: ${(m.valuation.weights.dcf * 100).toFixed(0)}% (g=${fmtAcfPct(m.valuation.g_fcf)})`;
+  document.getElementById("acfValDDM").textContent = m.valuation.ddm_per_share != null ? fmtMoney(m.valuation.ddm_per_share) : "Bypassed";
+  document.getElementById("acfWDDM").textContent = `Weight: ${(m.valuation.weights.ddm * 100).toFixed(0)}%`;
+  document.getElementById("acfValMult").textContent = fmtMoney(m.valuation.mult_per_share);
+  document.getElementById("acfWMult").textContent = `Weight: ${(m.valuation.weights.multiples * 100).toFixed(0)}% (${m.valuation.curr_ev_ebitda}x → ${m.valuation.fair_ev_ebitda.toFixed(1)}x)`;
+
+  const gBase = m.valuation.g_fcf * 100;
+  const wBase = Math.max(m.lo3.wacc, 0.07) * 100;
+  const gHdrs = [`g = ${(gBase - 3).toFixed(1)}%`, `Base (${gBase.toFixed(1)}%)`, `g = ${(gBase + 3).toFixed(1)}%`];
+  const wHdrs = [`WACC ${(wBase - 1.5).toFixed(1)}%`, `Base (${wBase.toFixed(1)}%)`, `WACC ${(wBase + 1.5).toFixed(1)}%`];
+  let sHtml = `<thead><tr><th>FCF Growth \\ WACC</th>${wHdrs.map((x) => `<th class="num">${x}</th>`).join("")}</tr></thead><tbody>`;
+  m.valuation.sens_matrix.forEach((row, ri) => {
+    sHtml += `<tr><th>${gHdrs[ri]}</th>${row
+      .map((val) => {
+        const cls = val > m.live_price * 1.1 ? "text-emerald" : val >= m.live_price ? "text-amber" : "text-rose";
+        return `<td class="num ${cls}"><strong>${fmtMoney(val)}</strong></td>`;
+      })
+      .join("")}</tr>`;
+  });
+  sHtml += "</tbody>";
+  document.getElementById("acfSensTable").innerHTML = sHtml;
+
+  renderAcfPriceChart(m);
+  renderAcfMCChart(m);
+
+  const pTag = p ? ` vs ${p.symbol}` : "";
+  const row = (lbl, v1, v2 = null) => `<div class="factor-row"><span>${lbl}</span><strong class="mono">${v1}${v2 != null ? ` <span class="muted">(${v2})</span>` : ""}</strong></div>`;
+  document.getElementById("acfModuleDetails").innerHTML = `
+    <div class="factor-card">
+      <h3>LO1 · Capital Allocation &amp; Value${pTag}</h3>
+      ${row("Revenue 5-Yr CAGR", fmtAcfPct(m.lo1.rev_cagr), p ? fmtAcfPct(p.lo1.rev_cagr) : null)}
+      ${row("EPS 5-Yr CAGR", fmtAcfPct(m.lo1.eps_cagr), p ? fmtAcfPct(p.lo1.eps_cagr) : null)}
+      ${row("5-Yr TSR CAGR", fmtAcfPct(m.lo1.tsr_cagr), p ? fmtAcfPct(p.lo1.tsr_cagr) : null)}
+      ${row("CapEx / OCF (5y Avg)", fmtAcfPct(m.lo1.capex_ocf_5y), p ? fmtAcfPct(p.lo1.capex_ocf_5y) : null)}
+      ${row("Acq / Assets (5y Avg)", fmtAcfPct(m.lo1.acq_assets_5y), p ? fmtAcfPct(p.lo1.acq_assets_5y) : null)}
+      ${row("Payout / FCF (5y)", fmtAcfPct(m.lo1.payout_fcf_5y), p ? fmtAcfPct(p.lo1.payout_fcf_5y) : null)}
+      ${row("Total Shareholder Yield", fmtAcfPct(m.lo1.shareholder_yield), p ? fmtAcfPct(p.lo1.shareholder_yield) : null)}
+    </div>
+    <div class="factor-card">
+      <h3>LO2 · Working Capital &amp; Stress Test${pTag}</h3>
+      ${row("DIO / DSO / DPO (d)", `${m.lo2.dio} / ${m.lo2.dso} / ${m.lo2.dpo}`, p ? `${p.lo2.dio}/${p.lo2.dso}/${p.lo2.dpo}` : null)}
+      ${row("Cash Conversion Cycle", `${m.lo2.ccc} d`, p ? `${p.lo2.ccc} d` : null)}
+      ${row("Current / Quick Ratio", `${m.lo2.current_ratio}x / ${m.lo2.quick_ratio}x`, p ? `${p.lo2.current_ratio}x / ${p.lo2.quick_ratio}x` : null)}
+      ${row("Net Working Capital", fmtMM(m.lo2.nwc), p ? fmtMM(p.lo2.nwc) : null)}
+      ${row("15% CCC Cash Release", fmtMM(m.lo2.ccc_15_cash_release), p ? fmtMM(p.lo2.ccc_15_cash_release) : null)}
+      ${row("Recession Stress Extra WC", fmtMM(m.lo2.stress_wc_needed), p ? fmtMM(p.lo2.stress_wc_needed) : null)}
+    </div>
+    <div class="factor-card">
+      <h3>LO3 · Risk, WACC &amp; Debt Capacity${pTag}</h3>
+      ${row(`Regression Beta (${m.lo3.bench_label})`, m.lo3.beta_l, p ? p.lo3.beta_l : null)}
+      ${row("Unlevered Beta / Vol", `${m.lo3.beta_u} / ${fmtAcfPct(m.lo3.vol_ann)}`, p ? `${p.lo3.beta_u} / ${fmtAcfPct(p.lo3.vol_ann)}` : null)}
+      ${row("CAPM Cost of Equity (Re)", fmtAcfPct(m.lo3.re), p ? fmtAcfPct(p.lo3.re) : null)}
+      ${row("After-Tax Cost of Debt", fmtAcfPct(m.lo3.rd_after), p ? fmtAcfPct(p.lo3.rd_after) : null)}
+      ${row("WACC", fmtAcfPct(m.lo3.wacc), p ? fmtAcfPct(p.lo3.wacc) : null)}
+      ${row("TSR − CAPM Re Spread", fmtAcfPct(m.lo3.tsr_vs_re, true), p ? fmtAcfPct(p.lo3.tsr_vs_re, true) : null)}
+      ${row("Book D/E / Net Debt/EBITDA", `${m.lo3.book_de}x / ${m.lo3.nd_ebitda}x`, p ? `${p.lo3.book_de}x / ${p.lo3.nd_ebitda}x` : null)}
+      ${row("Interest Cov / 3x Headroom", `${m.lo3.int_cov}x / ${fmtMM(m.lo3.debt_headroom_3x)}`, p ? `${p.lo3.int_cov}x` : null)}
+    </div>`;
+
+  const st = m.statements;
+  const stRows = [
+    ["Revenue ($mm)", st.revenue, fmtMM],
+    ["EBIT ($mm)", st.ebit, fmtMM],
+    ["Net Income ($mm)", st.net_income, fmtMM],
+    ["Free Cash Flow ($mm)", st.fcf, fmtMM],
+    ["Cash & ST Investments ($mm)", st.cash_st, fmtMM],
+    ["Total Debt ($mm)", st.total_debt, fmtMM],
+    ["Dividend Per Share ($)", st.dps, fmtMoney],
+  ];
+  document.getElementById("acfStmtTable").innerHTML = `
+    <thead><tr><th>Line Item</th>${st.years.map((y) => `<th class="num">FY ${y}</th>`).join("")}</tr></thead>
+    <tbody>${stRows.map(([lbl, arr, fn]) => `<tr><td>${lbl}</td>${arr.map((v) => `<td class="num">${fn(v)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+}
+
+async function runAcfAnalyze() {
+  const sym = document.getElementById("acfSymInput").value.trim().toUpperCase() || "GPI";
+  const peer = document.getElementById("acfPeerInput").value.trim().toUpperCase();
+  const banner = document.getElementById("acfStatusBanner");
+  banner.classList.remove("hidden");
+  banner.textContent = `Fetching SEC EDGAR 10-K filings & live prices for ${sym}${peer ? " vs " + peer : ""}...`;
+  try {
+    const q = new URLSearchParams({ symbol: sym, peer });
+    const data = await apiFetch(`/api/acf/analyze?${q.toString()}`);
+    renderAcfAnalysis(data);
+    banner.classList.add("hidden");
+  } catch (err) {
+    banner.textContent = `ACF Error: ${err.message}`;
+  }
+}
+
+async function runAcfBasket() {
+  const tickers = document.getElementById("acfBasketInput").value.trim();
+  const tbody = document.getElementById("acfBasketBody");
+  tbody.innerHTML = `<tr><td colspan="11" class="empty-state">Screening SEC EDGAR 10-K filings & live valuations...</td></tr>`;
+  try {
+    const data = await apiFetch(`/api/acf/screen?tickers=${encodeURIComponent(tickers)}`);
+    const rows = data.results || [];
+    tbody.innerHTML = rows
+      .map((r) => {
+        if (r.error) return `<tr><td class="mono"><strong>${r.symbol}</strong></td><td colspan="10" class="muted">${r.error}</td></tr>`;
+        const upCls = r.upside >= 0.08 ? "text-emerald" : r.upside >= 0 ? "text-amber" : "text-rose";
+        const ddmTxt = r.ddm_active ? `Active (${(r.ddm_weight * 100).toFixed(0)}%)` : "Bypassed";
+        return `
+          <tr data-acf-sym="${r.symbol}">
+            <td><strong class="mono">${r.symbol}</strong> <div class="company-sub">${r.name}</div></td>
+            <td class="num">${fmtMoney(r.price)}</td>
+            <td class="num">${fmtMoney(r.fair_value)}</td>
+            <td class="num ${upCls}">${fmtAcfPct(r.upside, true)}</td>
+            <td class="num">${fmtAcfPct(r.mc_prob)}</td>
+            <td>${ddmTxt}</td>
+            <td class="num">${r.ccc}</td>
+            <td class="num">${r.nd_ebitda}x</td>
+            <td class="num">${fmtAcfPct(r.tsr_cagr, true)}</td>
+            <td class="num"><strong>${r.score}</strong></td>
+            <td><span class="badge ${acfSignalClass(r.signal)}">${r.signal}</span></td>
+          </tr>`;
+      })
+      .join("");
+    tbody.querySelectorAll("tr[data-acf-sym]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        document.getElementById("acfSymInput").value = tr.dataset.acfSym;
+        state.acfLoadedOnce = true;
+        switchTab("acf");
+        runAcfAnalyze();
+      });
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state text-rose">${err.message}</td></tr>`;
+  }
+}
+
+document.getElementById("btnRunAcfAnalyze").addEventListener("click", runAcfAnalyze);
+document.getElementById("btnRunAcfBasket").addEventListener("click", runAcfBasket);
+
+// History & Analytics
+async function loadHistory() {
+  const status = document.getElementById("historyStatusFilter").value;
+  const ticker = document.getElementById("historySearch").value.trim();
+  const onlyTaken = document.getElementById("historyOnlyTaken").checked;
+  const q = new URLSearchParams({ status, only_taken: onlyTaken });
+  if (ticker) q.set("ticker", ticker);
+  const data = await apiFetch(`/api/history?${q.toString()}`);
+  state.history = data.records || [];
+  renderHistoryTable();
+}
+
+function renderHistoryTable() {
+  const tbody = document.getElementById("historyTableBody");
+  if (!state.history.length) {
+    tbody.innerHTML = `<tr><td colspan="15" class="empty-state">No archived PASS records yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = state.history
+    .map((r) => `
+      <tr>
+        <td class="mono">${r.scan_date}</td>
+        <td class="mono">${r.earnings_date}</td>
+        <td>${timingBadge(r.report_timing)}</td>
+        <td><strong class="mono">${r.ticker}</strong> <span class="exch-tag">${r.exchange || "US"}</span></td>
+        <td class="num">${fmtPrice(r.price_at_scan)}</td>
+        <td class="num muted">${fmtNum(r.rsi, 0)} / ${fmtNum(r.adx, 0)} / ${r.dmi ?? "—"}</td>
+        <td><span class="badge ${r.rel_vol_label === "GOOD" ? "badge-pass" : "badge-fail"}">${r.rel_vol_label || "—"}</span></td>
+        <td class="num">${fmtPrice(r.ema_200)}</td>
+        <td>${renderPerfDots(r.perf_others_score, r.perf_others_total || 6)}</td>
+        <td>${statusBadge(r.strategy_status, r.strategy_score, r.strategy_max_score)}</td>
+        <td class="num ${pctClass(r.pre_earnings_return_pct)}">${fmtPct(r.pre_earnings_return_pct)}</td>
+        <td class="num ${pctClass(r.post_1d_return_pct)}">${fmtPct(r.post_1d_return_pct)}</td>
+        <td class="num ${pctClass(r.post_5d_return_pct)}">${fmtPct(r.post_5d_return_pct)}</td>
+        <td class="num ${pctClass(r.current_return_pct)}">${fmtPct(r.current_return_pct)}</td>
+        <td><button class="ctrl-btn btn-journal" data-id="${r.id}" style="padding:4px 9px;font-size:11px;">${r.user_taken ? "TAKEN" : "Log"}</button></td>
+      </tr>`)
+    .join("");
+  tbody.querySelectorAll(".btn-journal").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const rec = state.history.find((x) => String(x.id) === btn.dataset.id);
+      if (rec) openJournalModal(rec);
+    });
+  });
+}
+
+async function refreshOutcomes() {
+  showToast("Refreshing realized pre-earnings & post-earnings returns...");
+  try {
+    const res = await apiFetch("/api/history/refresh-outcomes", { method: "POST" });
+    showToast(`Updated outcomes for ${res.updated}/${res.checked} records`);
+    if (state.activeTab === "history") loadHistory();
+    if (state.activeTab === "analytics") {
+      state.analytics = res.analytics;
+      renderAnalytics();
+    }
+  } catch (err) {
+    showToast(`Outcome refresh failed: ${err.message}`);
+  }
+}
+
+document.getElementById("btnRefreshOutcomes").addEventListener("click", refreshOutcomes);
+document.getElementById("btnRefreshOutcomesAnalytics").addEventListener("click", refreshOutcomes);
+
+async function loadAnalytics() {
+  state.analytics = await apiFetch("/api/analytics");
+  renderAnalytics();
+}
+
+function renderAnalytics() {
+  const a = state.analytics;
+  if (!a) return;
+  const pre = a.overall_pre_earnings || {};
+  const post1 = a.overall_post_1d || {};
+  const post5 = a.overall_post_5d || {};
+
+  document.getElementById("analyticsSummaryCards").innerHTML = `
+    <div class="kpi-box"><div class="kpi-top"><span>Archived Setups</span></div><div class="kpi-mid"><span class="kpi-num">${a.total_records}</span></div><div class="kpi-sub">${a.evaluated_pre_earnings_count} evaluated</div></div>
+    <div class="kpi-box"><div class="kpi-top"><span>Pre-Earnings Win Rate</span></div><div class="kpi-mid"><span class="kpi-num ${pctClass(pre.avg_return)}">${pre.win_rate != null ? `${pre.win_rate}%` : "—"}</span><span class="delta-pill blue">${fmtPct(pre.avg_return)}</span></div><div class="kpi-sub">Scan → Pre-report close</div></div>
+    <div class="kpi-box"><div class="kpi-top"><span>Post-1D Win Rate</span></div><div class="kpi-mid"><span class="kpi-num ${pctClass(post1.avg_return)}">${post1.win_rate != null ? `${post1.win_rate}%` : "—"}</span><span class="delta-pill blue">${fmtPct(post1.avg_return)}</span></div><div class="kpi-sub">+1 trading day</div></div>
+    <div class="kpi-box"><div class="kpi-top"><span>Post-5D Win Rate</span></div><div class="kpi-mid"><span class="kpi-num ${pctClass(post5.avg_return)}">${post5.win_rate != null ? `${post5.win_rate}%` : "—"}</span><span class="delta-pill blue">${fmtPct(post5.avg_return)}</span></div><div class="kpi-sub">+5 trading days</div></div>
+  `;
+
+  document.getElementById("analyticsFactorGrid").innerHTML = Object.entries(a.factors || {})
+    .map(([grp, buckets]) => `
+      <div class="factor-card">
+        <h3>${grp}</h3>
+        ${Object.entries(buckets)
+          .map(([name, st]) => `
+            <div class="factor-row">
+              <div><strong>${name}</strong> <span class="muted">(${st.evaluated}/${st.count})</span></div>
+              <div class="mono">Win: <strong>${st.win_rate != null ? `${st.win_rate}%` : "—"}</strong> <span class="${pctClass(st.avg_return)}" style="margin-left:8px;">${fmtPct(st.avg_return)}</span></div>
+            </div>`)
+          .join("")}
+      </div>`)
+    .join("");
+
+  const renderExtreme = (title, items) => `
+    <div class="factor-card">
+      <h3>${title}</h3>
+      ${
+        items.length
+          ? items.map((r) => `<div class="factor-row"><div><strong class="mono">${r.ticker}</strong> <span class="muted">${r.earnings_date}</span></div><div class="mono ${pctClass(r.pre_earnings_return_pct)}">${fmtPct(r.pre_earnings_return_pct)}</div></div>`).join("")
+          : `<div class="muted" style="padding:12px 0;">No completed outcomes yet. Click "Update Realized Outcomes" after earnings dates pass.</div>`
+      }
+    </div>`;
+  document.getElementById("analyticsExtremesGrid").innerHTML =
+    renderExtreme("Top Pre-Earnings Winners", a.top_winners || []) +
+    renderExtreme("Biggest Pre-Earnings Losers", a.top_losers || []);
+}
+
+// Settings & Journal Modals
+async function openSettingsModal() {
+  const s = await apiFetch("/api/settings");
+  state.settings = s;
+  fillSettingsForm(s);
+  document.getElementById("settingsModalBackdrop").classList.remove("hidden");
+}
+
+function fillSettingsForm(s) {
+  const form = document.getElementById("settingsForm");
+  for (const [k, v] of Object.entries(s)) {
+    const el = form.elements.namedItem(k);
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = Boolean(v);
+    else el.value = v;
+  }
+}
+
+document.querySelectorAll("[data-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const p = PRESETS[btn.dataset.preset];
+    if (p) fillSettingsForm(p);
+  });
+});
+
+document.getElementById("settingsForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = { ...state.settings };
+  for (const el of e.target.elements) {
+    if (!el.name) continue;
+    payload[el.name] = el.type === "checkbox" ? el.checked : Number(el.value);
+  }
+  const res = await apiFetch("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+  state.settings = res.settings;
+  if (res.reevaluated_stocks?.length) {
+    state.stocks = res.reevaluated_stocks;
+    renderAllDashViews();
+  }
+  document.getElementById("settingsModalBackdrop").classList.add("hidden");
+  showToast("Strategy rules updated!");
+});
+
+function openJournalModal(rec) {
+  const form = document.getElementById("journalForm");
+  form.elements.record_id.value = rec.id;
+  form.elements.user_taken.checked = Boolean(rec.user_taken);
+  form.elements.user_entry_price.value = rec.user_entry_price ?? "";
+  form.elements.user_exit_price.value = rec.user_exit_price ?? "";
+  form.elements.user_notes.value = rec.user_notes ?? "";
+  document.getElementById("journalModalTitle").textContent = `Trade Journal — ${rec.ticker}`;
+  document.getElementById("journalModalSub").textContent = `Earnings ${rec.earnings_date} (${rec.report_timing}) · Scan ${fmtPrice(rec.price_at_scan)}`;
+  document.getElementById("journalModalBackdrop").classList.remove("hidden");
+}
+
+document.getElementById("journalForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  await apiFetch(`/api/history/${f.elements.record_id.value}/journal`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      user_taken: f.elements.user_taken.checked,
+      user_entry_price: f.elements.user_entry_price.value ? Number(f.elements.user_entry_price.value) : null,
+      user_exit_price: f.elements.user_exit_price.value ? Number(f.elements.user_exit_price.value) : null,
+      user_notes: f.elements.user_notes.value,
+    }),
+  });
+  document.getElementById("journalModalBackdrop").classList.add("hidden");
+  showToast("Journal saved");
+  loadHistory();
+});
+
+// Controls & Bindings
+document.getElementById("btnOpenSettings").addEventListener("click", openSettingsModal);
+document.getElementById("btnDashFilters").addEventListener("click", openSettingsModal);
+document.getElementById("sideBtnRules").addEventListener("click", openSettingsModal);
+document.getElementById("btnCloseSettings").addEventListener("click", () => document.getElementById("settingsModalBackdrop").classList.add("hidden"));
+document.getElementById("btnCancelSettings").addEventListener("click", () => document.getElementById("settingsModalBackdrop").classList.add("hidden"));
+document.getElementById("btnCloseJournal").addEventListener("click", () => document.getElementById("journalModalBackdrop").classList.add("hidden"));
+document.getElementById("btnCancelJournal").addEventListener("click", () => document.getElementById("journalModalBackdrop").classList.add("hidden"));
+
+document.getElementById("btnGaugeDetails").addEventListener("click", () => switchTab("analytics"));
+document.getElementById("btnBellAlerts").addEventListener("click", () => switchTab("scanner"));
+
+document.getElementById("dashWindowSelect").addEventListener("change", (e) => {
+  state.dashWindow = e.target.value;
+  const lblMap = { "0-1": "Today & 1D After", "1": "Tomorrow (+1D)", "0": "Today Only", "all": "5–7 Trading Days" };
+  document.getElementById("dateWindowLabel").textContent = lblMap[state.dashWindow] || "Today & 1D After";
+  updateDashboardMetrics();
+  renderDashTable();
+});
+
+function bindPillGroup(id, attr, key, cb) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.querySelectorAll(".pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      el.querySelectorAll(".pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state[key] = btn.dataset[attr];
+      cb();
+    });
+  });
+}
+
+bindPillGroup("timingFilterPills", "timing", "dashTiming", renderDashTable);
+bindPillGroup("leadFilterPills", "lead", "leadFilter", renderScannerTable);
+bindPillGroup("statusFilterPills", "status", "statusFilter", renderScannerTable);
+bindPillGroup("scannerTimingPills", "timing", "scannerTiming", renderScannerTable);
+
+document.getElementById("globalSearchInput").addEventListener("input", (e) => {
+  state.searchQuery = e.target.value.trim();
+  renderDashTable();
+  renderScannerTable();
+});
+
+document.getElementById("globalSearchInput").addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    e.target.focus();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    document.getElementById("globalSearchInput").focus();
+  }
+});
+
+document.querySelectorAll("#dashTable th.sortable").forEach((th) => {
+  th.addEventListener("click", () => {
+    const f = th.dataset.sort;
+    if (state.sortField === f) state.sortAsc = !state.sortAsc;
+    else {
+      state.sortField = f;
+      state.sortAsc = f === "earnings_date" || f === "ticker";
+    }
+    renderDashTable();
+  });
+});
+
+document.getElementById("calOnlyPassed").addEventListener("change", renderCalendar);
+document.getElementById("historyStatusFilter").addEventListener("change", loadHistory);
+document.getElementById("historyOnlyTaken").addEventListener("change", loadHistory);
+document.getElementById("historySearch").addEventListener("input", loadHistory);
+document.getElementById("btnRunScan").addEventListener("click", () => runScan(true));
+
+// Boot
+(async function init() {
+  refreshHealthBadge();
+  try {
+    const cached = await apiFetch("/api/scan/cached");
+    if (cached.stocks && cached.stocks.length > 0) {
+      state.stocks = cached.stocks;
+      state.summary = cached.summary || {};
+      state.settings = cached.settings || {};
+      renderAllDashViews();
+      return;
+    }
+  } catch (_) {}
+  await runScan(true);
+})();
