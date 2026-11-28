@@ -157,11 +157,37 @@ def test_bullish_patterns_and_leaderboard():
     assert len(res["candles"]) == 180
 
 
+def test_recommendation_agent_3to1():
+    from backend.recommendation_agent import _build_3to1_plan
+
+    plan = _build_3to1_plan(
+        entry_price=150.0,
+        atr14=3.2,
+        swing_low_10=144.8,
+        swing_low_20=140.5,
+        ema20=146.2,
+        sma50=138.0,
+        blended_fv=190.0,
+        entry_type="Market / Trigger Entry",
+    )
+    assert plan["entry"] == 150.0
+    assert plan["stop_loss"] < plan["entry"]
+    assert plan["take_profit"] > plan["entry"]
+    risk = round(plan["entry"] - plan["stop_loss"], 2)
+    reward = round(plan["take_profit"] - plan["entry"], 2)
+    assert abs((reward / risk) - 3.0) < 0.02
+    assert plan["rr_ratio"] == 3.0
+    assert plan["breakeven_1r"] == round(plan["entry"] + risk, 2)
+    assert plan["scale_2r"] == round(plan["entry"] + 2.0 * risk, 2)
+    assert "Supported:" in (plan["fv_alignment"] or "")
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
     test_us_trading_calendar()
     test_bullish_patterns_and_leaderboard()
+    test_recommendation_agent_3to1()
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
     print("ALL TESTS PASSED")

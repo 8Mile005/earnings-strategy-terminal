@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
+from .recommendation_agent import recommendation_agent
 from .database import (
     compute_analytics,
     db_backend_label,
@@ -265,6 +266,40 @@ def api_bullish_screen(
 @app.get("/api/bullish/library")
 def api_bullish_library() -> Dict[str, Any]:
     return bullish_patterns.get_pattern_leaderboard()
+
+
+@app.get("/api/recommendations")
+def api_get_recommendations(
+    tickers: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    sym_list = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
+    try:
+        return recommendation_agent.run_basket_recommendations(force_refresh=False, custom_tickers=sym_list)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/recommendations/run")
+def api_run_recommendations(
+    tickers: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    sym_list = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
+    try:
+        return recommendation_agent.run_basket_recommendations(force_refresh=True, custom_tickers=sym_list)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/recommendations/analyze")
+def api_analyze_recommendation(
+    symbol: str = Query(default="NVDA"),
+    entry_mode: str = Query(default="market"),
+) -> Dict[str, Any]:
+    mode = entry_mode if entry_mode in ("market", "pullback", "auto") else "market"
+    res = recommendation_agent.analyze_symbol(symbol, entry_mode=mode)
+    if res.get("error"):
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
 
 
 @app.get("/api/history")

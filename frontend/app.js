@@ -24,6 +24,11 @@ const state = {
   bullishLibrary: [],
   bullishLibSummary: {},
   bullishLibCat: "ALL",
+  recLoadedOnce: false,
+  recData: null,
+  recSelected: null,
+  recEntryMode: "market",
+  recFilter: "ALL",
 };
 
 const PRESETS = {
@@ -168,6 +173,10 @@ function switchTab(tab) {
   if (tab === "bullish" && !state.bullishLoadedOnce) {
     state.bullishLoadedOnce = true;
     initBullishTab();
+  }
+  if (tab === "recommendations" && !state.recLoadedOnce) {
+    state.recLoadedOnce = true;
+    loadRecommendations(false);
   }
 }
 
@@ -1723,6 +1732,363 @@ document.getElementById("btnBullishLoadEarningsPass").addEventListener("click", 
 });
 document.getElementById("bullishLibSearch").addEventListener("input", renderBullishLibrary);
 bindPillGroup("bullishLibCatPills", "cat", "bullishLibCat", renderBullishLibrary);
+
+// =========================================================================
+// MULTI-STRATEGY RECOMMENDATION AGENT (3:1 R:R EXECUTION ENGINE)
+// =========================================================================
+function recActionBadgeClass(action) {
+  if (action === "STRONG BUY") return "badge-strong-buy";
+  if (action === "BUY") return "badge-buy";
+  if (action === "WATCH") return "badge-watch";
+  return "badge-fail";
+}
+
+function getSelectedRecPlan(item) {
+  if (!item) return null;
+  if (state.recEntryMode === "pullback" && item.pullback_plan) return item.pullback_plan;
+  return item.market_plan || item.trade_plan;
+}
+
+function renderRecKpis(data) {
+  const sum = data?.summary || {};
+  const top = sum.top_pick;
+  const riskUsd = Math.max(50, Number(document.getElementById("recRiskBudget")?.value) || 500);
+  const topPlan = getSelectedRecPlan(top);
+
+  document.getElementById("recKpiRow").innerHTML = `
+    <div class="kpi-box">
+      <div class="kpi-top">
+        <span>Actionable Buy Signals</span>
+        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
+      </div>
+      <div class="kpi-val-line">
+        <span class="kpi-val">${(sum.strong_buy_count || 0) + (sum.buy_count || 0)}</span>
+        <span class="kpi-delta up">${sum.strong_buy_count || 0} Strong · ${sum.buy_count || 0} Buy</span>
+      </div>
+      <div class="kpi-sub">from ${sum.scanned_count || 0} multi-strategy candidates</div>
+    </div>
+    <div class="kpi-box">
+      <div class="kpi-top">
+        <span>#1 Composite Pick</span>
+        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
+      </div>
+      <div class="kpi-val-line">
+        <span class="kpi-val">${top ? top.symbol : "—"}</span>
+        <span class="kpi-delta ${top && top.composite_score >= 65 ? "up" : "neutral"}">${top ? `${top.composite_score}/100` : "—"}</span>
+      </div>
+      <div class="kpi-sub">${top ? `${top.aligned_count}/${top.total_engines} engines aligned (${top.action})` : "Run scan"}</div>
+    </div>
+    <div class="kpi-box">
+      <div class="kpi-top">
+        <span>Locked Target R:R</span>
+        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+      </div>
+      <div class="kpi-val-line">
+        <span class="kpi-val text-emerald">3.00 : 1</span>
+        <span class="kpi-delta up">+$${(riskUsd * 3).toLocaleString()} TP</span>
+      </div>
+      <div class="kpi-sub">${topPlan ? `Risk -$${riskUsd} → +${topPlan.reward_pct}% target (${top.symbol})` : `Risk -$${riskUsd} per trade`}</div>
+    </div>
+    <div class="kpi-box">
+      <div class="kpi-top">
+        <span>Engines Synthesized</span>
+        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+      </div>
+      <div class="kpi-val-line">
+        <span class="kpi-val">3 / 3</span>
+        <span class="kpi-delta neutral">${data?.agent?.state || "READY"}</span>
+      </div>
+      <div class="kpi-sub">Earnings · Bullish 67 · ACF 10-K (${sum.historical_pass_eval || 0} hist evals)</div>
+    </div>
+  `;
+}
+
+function renderRecDetail(item) {
+  const container = document.getElementById("recDetailContainer");
+  if (!item) {
+    container.innerHTML = `<div class="card" style="padding:28px;text-align:center;color:var(--text-muted);">Select a stock or enter any ticker above to compute a multi-strategy 3:1 trade plan.</div>`;
+    return;
+  }
+
+  const plan = getSelectedRecPlan(item);
+  const riskUsd = Math.max(50, Number(document.getElementById("recRiskBudget")?.value) || 500);
+  const riskPerShare = Math.max(0.01, plan.entry - plan.stop_loss);
+  const shares = Math.max(1, Math.floor(riskUsd / riskPerShare));
+  const capitalReq = shares * plan.entry;
+  const estProfit = shares * (plan.take_profit - plan.entry);
+  const estLoss = shares * riskPerShare;
+
+  const scorePct = Math.max(0, Math.min(100, item.composite_score || 0));
+  const circ = 2 * Math.PI * 30;
+  const ringOffset = circ * (1 - scorePct / 100);
+  const ringStroke = item.action === "STRONG BUY" ? "#10b981" : item.action === "BUY" ? "#3b82f6" : item.action === "WATCH" ? "#f59e0b" : "#f43f5e";
+
+  const stEarn = item.strategies?.earnings || {};
+  const stBull = item.strategies?.bullish || {};
+  const stAcf = item.strategies?.acf || {};
+
+  container.innerHTML = `
+    <div class="rec-hero-grid">
+      <div class="card" style="padding:18px 20px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span class="badge ${recActionBadgeClass(item.action)}">${item.action}</span>
+              <span class="badge badge-tbd">${item.aligned_count}/${item.total_engines} Strategies Aligned</span>
+              <span class="mono muted" style="font-size:11px;">Live $${Number(item.live_price).toFixed(2)}</span>
+            </div>
+            <h2 style="font-size:21px;color:#fff;margin-bottom:3px;">${item.symbol} — ${item.name || item.symbol}</h2>
+            <p class="muted" style="font-size:12px;">Analyzed ${item.analyzed_at || "Live"} · Aligned: ${(item.aligned_engines || []).join(", ") || "Neutral"}</p>
+          </div>
+          <div class="acf-ring-wrap">
+            <svg class="acf-ring" viewBox="0 0 72 72">
+              <circle class="ring-bg" cx="36" cy="36" r="30"/>
+              <circle class="ring-fg" cx="36" cy="36" r="30" stroke="${ringStroke}" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}"/>
+            </svg>
+            <div style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:72px;height:72px;margin-top:-72px;">
+              <strong style="font-family:var(--font-mono);font-size:17px;color:#fff;">${item.composite_score}</strong>
+              <span style="font-size:9px;color:var(--text-dim);">/ 100</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="rec-rationale-list">
+          ${(item.rationale || []).map((r) => `<div class="rec-rationale-item">${r}</div>`).join("")}
+        </div>
+      </div>
+
+      <div class="rec-ticket">
+        <div class="rec-ticket-head">
+          <div>
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dim);">Execution Ticket · ${plan.entry_type}</div>
+            <h3 style="font-size:16px;color:#fff;margin-top:2px;">Exact Entry, SL (-1R) &amp; TP (+3R)</h3>
+          </div>
+          <span class="rec-rr-chip">R:R ${plan.rr_ratio.toFixed(2)} : 1</span>
+        </div>
+
+        <div class="rec-level-grid">
+          <div class="rec-level entry">
+            <div class="lvl-lbl">Enter Price (0R)</div>
+            <div class="lvl-px">$${plan.entry.toFixed(2)}</div>
+            <div class="lvl-sub">${shares} shs · $${Math.round(capitalReq).toLocaleString()}</div>
+          </div>
+          <div class="rec-level sl">
+            <div class="lvl-lbl">SL / Stop Loss (-1R)</div>
+            <div class="lvl-px">$${plan.stop_loss.toFixed(2)}</div>
+            <div class="lvl-sub">-${plan.risk_pct.toFixed(2)}% (-$${Math.round(estLoss).toLocaleString()})</div>
+          </div>
+          <div class="rec-level tp">
+            <div class="lvl-lbl">TP / Take Profit (+3R)</div>
+            <div class="lvl-px">$${plan.take_profit.toFixed(2)}</div>
+            <div class="lvl-sub">+${plan.reward_pct.toFixed(2)}% (+$${Math.round(estProfit).toLocaleString()})</div>
+          </div>
+        </div>
+
+        <div class="rec-ladder">
+          <div class="rec-ladder-labels">
+            <span>Anchor: ${plan.stop_anchor}</span>
+            <span>Risk $${plan.risk_per_share.toFixed(2)}/sh → Profit $${plan.reward_per_share.toFixed(2)}/sh</span>
+          </div>
+          <div class="rec-ladder-bar"></div>
+          <div class="rec-ladder-ticks">
+            <span>SL $${plan.stop_loss.toFixed(2)}</span>
+            <span>Enter $${plan.entry.toFixed(2)}</span>
+            <span>+1R $${plan.breakeven_1r.toFixed(2)} / +2R $${plan.scale_2r.toFixed(2)}</span>
+            <span>TP $${plan.take_profit.toFixed(2)}</span>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-muted);">
+          <span>${plan.fv_alignment || "ATR & Structural 3:1 Risk Plan"}</span>
+          <div style="display:flex;gap:6px;">
+            <button class="ctrl-btn" style="padding:5px 9px;font-size:11px;" onclick="document.getElementById('bullishSymInput').value='${item.symbol}';switchTab('bullish');runBullishAnalyze();">Chart ↗</button>
+            <button class="ctrl-btn" style="padding:5px 9px;font-size:11px;" onclick="document.getElementById('acfSymInput').value='${item.symbol}';switchTab('acf');runAcfAnalyze();">10-K ACF ↗</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rec-pillars-grid">
+      <div class="rec-pillar-card ${stEarn.bullish ? "aligned" : ""}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>1. Earnings / Teacher Strategy</strong>
+          <span class="badge ${stEarn.bullish ? "badge-pass" : "badge-tbd"}">${stEarn.score_pct ?? 0}/100</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;">${stEarn.mode_label || "Technical Rules"}</div>
+        <div class="detail-rows" style="margin-top:4px;">
+          <div class="detail-row"><span>Strategy Status</span><strong class="mono">${stEarn.status || "—"} (${stEarn.raw_score || "—"})</strong></div>
+          <div class="detail-row"><span>Earnings Date</span><strong class="mono">${stEarn.earnings_date || "No 0–7d Report"}</strong></div>
+          <div class="detail-row"><span>RSI(14) / Rel Vol</span><strong class="mono">${stEarn.rsi ?? "—"} / ${stEarn.rel_vol ? `${stEarn.rel_vol}x` : "—"}</strong></div>
+        </div>
+      </div>
+
+      <div class="rec-pillar-card ${stBull.bullish ? "aligned" : ""}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>2. Bullish Ideas Lab (67)</strong>
+          <span class="badge ${stBull.bullish ? "badge-pass" : "badge-tbd"}">${stBull.score_pct ?? 0}/100</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;">${stBull.verdict || "No Signal"} · ${stBull.active_count || 0} active triggers</div>
+        <div class="detail-rows" style="margin-top:4px;">
+          <div class="detail-row"><span>Top Setup</span><strong class="mono">${stBull.top_pattern || "None"}</strong></div>
+          <div class="detail-row"><span>20d Empirical Edge</span><strong class="mono text-emerald">${stBull.winrate_20d ? `${stBull.winrate_20d}% WR (PF ${stBull.pf_20d})` : "—"}</strong></div>
+          <div class="detail-row"><span>Trend / ATR(14)</span><strong class="mono">${stBull.supertrend_bullish ? "SuperTrend BULL" : "SuperTrend BEAR"} · $${stBull.atr14 ?? "—"}</strong></div>
+        </div>
+      </div>
+
+      <div class="rec-pillar-card ${stAcf.bullish ? "aligned" : ""}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>3. ACF 10-K Fundamental</strong>
+          <span class="badge ${stAcf.bullish ? "badge-pass" : "badge-tbd"}">${stAcf.score_pct !== null && stAcf.score_pct !== undefined ? `${stAcf.score_pct}/100` : "N/A"}</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;">${stAcf.signal || "Unavailable"}</div>
+        <div class="detail-rows" style="margin-top:4px;">
+          <div class="detail-row"><span>Blended Fair Value</span><strong class="mono">${stAcf.blended_fv ? `$${stAcf.blended_fv.toFixed(2)} (${fmtPct(stAcf.upside_pct)})` : "—"}</strong></div>
+          <div class="detail-row"><span>MC P(Undervalued)</span><strong class="mono">${stAcf.mc_prob_pct !== null && stAcf.mc_prob_pct !== undefined ? `${stAcf.mc_prob_pct}%` : "—"}</strong></div>
+          <div class="detail-row"><span>WACC / NetDebt/EBITDA</span><strong class="mono">${stAcf.wacc_pct ? `${stAcf.wacc_pct}% / ${stAcf.nd_ebitda}x` : "—"}</strong></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderRecTable() {
+  const tbody = document.getElementById("recTableBody");
+  let rows = state.recData?.recommendations || [];
+  if (state.recFilter === "BUY") {
+    rows = rows.filter((r) => r.action === "STRONG BUY" || r.action === "BUY");
+  }
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No recommendations matching current filter.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((r) => {
+      const p = getSelectedRecPlan(r);
+      const earn = r.strategies?.earnings || {};
+      const bull = r.strategies?.bullish || {};
+      const acf = r.strategies?.acf || {};
+      const isSelected = state.recSelected?.symbol === r.symbol;
+      return `
+        <tr data-rec-sym="${r.symbol}" style="${isSelected ? "background:rgba(59,130,246,0.12);" : ""}">
+          <td><div class="ticker-main"><strong>${r.symbol}</strong><span class="sub" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.name || ""}</span></div></td>
+          <td><span class="badge ${recActionBadgeClass(r.action)}">${r.action}</span></td>
+          <td class="num"><strong class="mono">${r.composite_score}</strong>/100</td>
+          <td class="num"><span class="badge badge-tbd">${r.aligned_count}/${r.total_engines}</span></td>
+          <td><span class="mono" style="font-size:11px;">${earn.has_upcoming_earnings ? `${earn.status} (${earn.days_before}d)` : `Tech ${earn.score_pct}%`}</span></td>
+          <td><span class="mono" style="font-size:11px;">${bull.top_pattern ? `${bull.winrate_20d}% (${bull.active_count})` : `${bull.score_pct}/100`}</span></td>
+          <td><span class="mono ${acf.upside_pct > 0 ? "text-emerald" : "muted"}" style="font-size:11px;">${acf.blended_fv ? `$${acf.blended_fv.toFixed(0)} (${fmtPct(acf.upside_pct)})` : "N/A"}</span></td>
+          <td class="num"><strong class="mono">$${p.entry.toFixed(2)}</strong></td>
+          <td class="num text-rose"><span class="mono">$${p.stop_loss.toFixed(2)}</span><br><span class="muted" style="font-size:10px;">-${p.risk_pct.toFixed(1)}%</span></td>
+          <td class="num text-emerald"><strong class="mono">$${p.take_profit.toFixed(2)}</strong><br><span class="muted" style="font-size:10px;">+${p.reward_pct.toFixed(1)}%</span></td>
+          <td class="num"><span class="badge badge-pass">3:1</span></td>
+        </tr>`;
+    })
+    .join("");
+
+  tbody.querySelectorAll("tr[data-rec-sym]").forEach((tr) => {
+    tr.addEventListener("click", () => {
+      const match = (state.recData?.recommendations || []).find((x) => x.symbol === tr.dataset.recSym);
+      if (match) {
+        state.recSelected = match;
+        document.getElementById("recSymInput").value = match.symbol;
+        renderRecDetail(match);
+        renderRecTable();
+        document.getElementById("recDetailContainer")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  });
+}
+
+function renderRecommendationsView() {
+  renderRecKpis(state.recData);
+  renderRecDetail(state.recSelected || state.recData?.summary?.top_pick);
+  renderRecTable();
+}
+
+async function loadRecommendations(forceRefresh = false) {
+  const btn = document.getElementById("btnRunRecAgent");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Scanning All Strategies...";
+  try {
+    const data = await apiFetch(forceRefresh ? "/api/recommendations/run" : "/api/recommendations", {
+      method: forceRefresh ? "POST" : "GET",
+    });
+    state.recData = data;
+    if (!state.recSelected || forceRefresh) {
+      state.recSelected = data.summary?.top_pick || data.recommendations?.[0] || null;
+    }
+    const buyCount = (data.summary?.strong_buy_count || 0) + (data.summary?.buy_count || 0);
+    document.getElementById("navRecBadge").textContent = buyCount > 0 ? `${buyCount} · 3:1` : "3:1";
+    renderRecommendationsView();
+    if (forceRefresh) {
+      showToast(`Recommendation Agent ranked ${data.summary?.scanned_count || 0} stocks across all 3 engines (3:1 R:R).`);
+    }
+  } catch (err) {
+    document.getElementById("recDetailContainer").innerHTML = `<div class="card" style="padding:20px;color:#fda4af;">Recommendation Agent error: ${err.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+async function analyzeRecommendationTicker(symOverride = null) {
+  const inp = document.getElementById("recSymInput");
+  const sym = (symOverride || inp.value || "NVDA").trim().toUpperCase();
+  if (!sym) return;
+  inp.value = sym;
+  const btn = document.getElementById("btnAnalyzeRecTicker");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Synthesizing...";
+  try {
+    const res = await apiFetch(`/api/recommendations/analyze?symbol=${encodeURIComponent(sym)}&entry_mode=${state.recEntryMode}`);
+    state.recSelected = res;
+    if (state.recData?.recommendations) {
+      const idx = state.recData.recommendations.findIndex((r) => r.symbol === res.symbol);
+      if (idx >= 0) state.recData.recommendations[idx] = res;
+      else state.recData.recommendations.unshift(res);
+    } else {
+      state.recData = {
+        agent: { state: "READY", rr_target: "3:1" },
+        summary: { scanned_count: 1, strong_buy_count: res.action === "STRONG BUY" ? 1 : 0, buy_count: res.action === "BUY" ? 1 : 0, top_pick: res },
+        recommendations: [res],
+      };
+    }
+    renderRecommendationsView();
+  } catch (err) {
+    showToast(`Could not generate 3:1 plan for ${sym}: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+document.getElementById("btnRunRecAgent").addEventListener("click", () => loadRecommendations(true));
+document.getElementById("btnAnalyzeRecTicker").addEventListener("click", () => analyzeRecommendationTicker());
+document.getElementById("recSymInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") analyzeRecommendationTicker();
+});
+document.getElementById("recRiskBudget").addEventListener("input", () => {
+  if (state.recData) renderRecommendationsView();
+});
+document.querySelectorAll(".rec-quick-sym").forEach((b) => {
+  b.addEventListener("click", () => analyzeRecommendationTicker(b.dataset.sym));
+});
+document.getElementById("btnRecAnalyzePass").addEventListener("click", () => {
+  const pass = (state.stocks || []).find((s) => s.strategy_status === "PASS");
+  if (!pass) {
+    showToast("No cached PASS ticker available right now.");
+    return;
+  }
+  analyzeRecommendationTicker(pass.ticker);
+});
+bindPillGroup("recEntryModePills", "mode", "recEntryMode", () => {
+  if (state.recData) renderRecommendationsView();
+});
+bindPillGroup("recFilterPills", "recfilter", "recFilter", () => {
+  if (state.recData) renderRecTable();
+});
 
 // Boot
 (async function init() {

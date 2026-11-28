@@ -82,6 +82,12 @@
           <span>Analytics</span>
         </button>
 
+        <button class="side-link" data-tab="recommendations">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+          <span>Trade Rec Agent</span>
+          <span class="side-pill" id="navRecBadge">3:1</span>
+        </button>
+
         <button class="side-link" data-tab="agent">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           <span>Main Agent</span>
@@ -914,6 +920,88 @@
                 </thead>
                 <tbody id="agentRejectedBody">
                   <tr><td colspan="4" class="empty-state">No conflicting dates caught in the latest cycle.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: MULTI-STRATEGY RECOMMENDATION AGENT (3:1 R:R) -->
+        <section class="tab-panel" id="tab-recommendations">
+          <div class="page-head">
+            <div>
+              <h1>Multi-Strategy Recommendation Agent — 3:1 Execution Plans</h1>
+              <p class="muted">Synthesizes Pre-Earnings Strategy + Bullish Ideas Lab (67 patterns) + ACF 10-K Valuation to compute conviction rankings and exact Entry, Stop Loss (SL -1R), and Take Profit (TP +3R).</p>
+            </div>
+            <div class="page-controls">
+              <div class="ctrl-chip">
+                <span class="muted" style="font-size:11px;">Risk / Trade $</span>
+                <input id="recRiskBudget" type="number" min="50" step="50" value="500" style="width:74px;background:transparent;border:none;color:#fff;font-family:var(--font-mono);font-size:12px;font-weight:600;outline:none;text-align:right;" />
+              </div>
+              <button class="ctrl-btn-primary" id="btnRunRecAgent">Refresh 3:1 Scan</button>
+            </div>
+          </div>
+
+          <div class="card" style="padding:14px 16px;margin-bottom:14px;">
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="recSymInput" class="ctrl-input mono" value="NVDA" placeholder="Analyze ticker (e.g. NVDA, RBRK, GPI)" style="width:165px;text-transform:uppercase;" />
+                <div class="pill-group" id="recEntryModePills">
+                  <button class="pill active" data-mode="market">Market Entry</button>
+                  <button class="pill" data-mode="pullback">EMA20 Pullback</button>
+                </div>
+                <button class="ctrl-btn-primary" id="btnAnalyzeRecTicker">Generate 3:1 Plan</button>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span class="muted" style="font-size:11px;">Quick Analyze:</span>
+                <button class="pill rec-quick-sym" data-sym="NVDA">NVDA</button>
+                <button class="pill rec-quick-sym" data-sym="AAPL">AAPL</button>
+                <button class="pill rec-quick-sym" data-sym="MSFT">MSFT</button>
+                <button class="pill rec-quick-sym" data-sym="GPI">GPI</button>
+                <button class="pill rec-quick-sym" data-sym="META">META</button>
+                <button class="pill" id="btnRecAnalyzePass">Use Live Earnings PASS</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-row" id="recKpiRow"></div>
+
+          <div id="recDetailContainer">
+            <div class="card" style="padding:28px;text-align:center;color:var(--text-muted);">
+              Analyzing all strategies and generating 3:1 trade plans...
+            </div>
+          </div>
+
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Multi-Strategy 3:1 Conviction Leaderboard</h3>
+                <p class="muted" style="font-size:12px;">Click any stock row to load its full Entry / SL (-1R) / TP (+3R) execution ticket and 3-engine breakdown above.</p>
+              </div>
+              <div class="pill-group" id="recFilterPills">
+                <button class="pill active" data-recfilter="ALL">All Ranked</button>
+                <button class="pill" data-recfilter="BUY">Strong Buy &amp; Buy</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Recommendation</th>
+                    <th class="num">Conviction</th>
+                    <th class="num">Aligned</th>
+                    <th>Earnings Strategy</th>
+                    <th>Bullish Lab (67)</th>
+                    <th>ACF 10-K FV</th>
+                    <th class="num">Entry</th>
+                    <th class="num">SL (-1R)</th>
+                    <th class="num">TP (+3R)</th>
+                    <th class="num">R:R</th>
+                  </tr>
+                </thead>
+                <tbody id="recTableBody">
+                  <tr><td colspan="11" class="empty-state">Running Recommendation Agent across Earnings, Bullish Ideas Lab, and ACF 10-K...</td></tr>
                 </tbody>
               </table>
             </div>
