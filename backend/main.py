@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import acf_analyzer, acf_data_fetcher
+from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
 from .database import (
     compute_analytics,
@@ -237,6 +237,34 @@ def api_acf_screen(tickers: str = Query(default="GPI,ABG,LAD,AN,PAG,AAPL,MSFT,AM
         return {"results": rows, "rf": ctx["rf"]}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/bullish/analyze")
+def api_bullish_analyze(
+    symbol: str = Query(default="AAPL"),
+    lookback_days: int = Query(default=5, ge=1, le=20),
+) -> Dict[str, Any]:
+    res = bullish_patterns.analyze_bullish_symbol(symbol, lookback_days=lookback_days)
+    if res.get("error"):
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.get("/api/bullish/screen")
+def api_bullish_screen(
+    tickers: str = Query(default="AAPL,MSFT,NVDA,META,LLY,TSM,AMZN,GOOGL,AMD,AVGO,MA,NFLX"),
+    lookback_days: int = Query(default=5, ge=1, le=20),
+) -> Dict[str, Any]:
+    sym_list = [t.strip().upper() for t in tickers.split(",") if t.strip()][:30]
+    if not sym_list:
+        raise HTTPException(status_code=400, detail="Provide at least one ticker.")
+    results = bullish_patterns.screen_bullish_basket(sym_list, lookback_days=lookback_days)
+    return {"lookback_days": lookback_days, "results": results}
+
+
+@app.get("/api/bullish/library")
+def api_bullish_library() -> Dict[str, Any]:
+    return bullish_patterns.get_pattern_leaderboard()
 
 
 @app.get("/api/history")

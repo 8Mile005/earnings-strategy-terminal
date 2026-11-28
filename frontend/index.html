@@ -71,6 +71,12 @@
           <button class="side-sublink" data-tab="analytics">Performance Lab</button>
         </div>
 
+        <button class="side-link" data-tab="bullish">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+          <span>Bullish Ideas Lab</span>
+          <span class="side-pill" id="navBullishBadge">67</span>
+        </button>
+
         <button class="side-link" data-tab="analytics">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Analytics</span>
@@ -639,6 +645,193 @@
           </div>
         </section>
 
+        <!-- TAB: BULLISH IDEAS LAB (67 Backtested Bullish Patterns & Strategies) -->
+        <section class="tab-panel" id="tab-bullish">
+          <div class="page-head">
+            <div>
+              <h1>Bullish Ideas Lab &amp; 2-Year Strategy Engine</h1>
+              <p class="muted">Test any stock trade idea against 66 real-time bullish patterns &amp; strategies benchmarked across the top 1,000 US stocks (2024–2026).</p>
+            </div>
+            <div class="page-controls">
+              <input id="bullishSymInput" class="ctrl-input mono" value="AAPL" placeholder="Ticker (e.g. NVDA)" style="width:120px;text-transform:uppercase;" />
+              <select id="bullishLookbackSelect" class="ctrl-select">
+                <option value="1">Today Only (1D)</option>
+                <option value="3">Last 3 Trading Days</option>
+                <option value="5" selected>Last 5 Trading Days</option>
+                <option value="10">Last 10 Trading Days</option>
+              </select>
+              <button class="ctrl-btn-primary" id="btnBullishAnalyze">Analyze Trade Idea</button>
+            </div>
+          </div>
+
+          <div class="pill-bar" style="margin-bottom:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="muted" style="font-size:12px;">Quick Ideas:</span>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="AAPL">AAPL</button>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="NVDA">NVDA</button>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="MSFT">MSFT</button>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="META">META</button>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="LLY">LLY</button>
+            <button class="ctrl-btn bullish-quick-sym" data-sym="TSM">TSM</button>
+            <button class="ctrl-btn" id="btnBullishLoadEarningsPass" style="margin-left:auto;">Load Current Earnings PASS into Screener</button>
+          </div>
+
+          <!-- Single Idea KPIs -->
+          <div class="kpi-row" id="bullishKpiRow">
+            <div class="metric-cell">
+              <div class="m-label">Confluence Verdict</div>
+              <div class="m-val" id="bullKpiVerdict">—</div>
+              <div class="muted" style="font-size:11px;" id="bullKpiScoreSub">Score: —/100</div>
+            </div>
+            <div class="metric-cell">
+              <div class="m-label">Top Active Setup (20d Win Rate)</div>
+              <div class="m-val" id="bullKpiTopPat">—</div>
+              <div class="muted" style="font-size:11px;" id="bullKpiTopStats">Backtest edge: —</div>
+            </div>
+            <div class="metric-cell">
+              <div class="m-label">Trend &amp; Momentum State</div>
+              <div class="m-val" id="bullKpiTrend">—</div>
+              <div class="muted" style="font-size:11px;" id="bullKpiTrendSub">RSI / Rel Vol: —</div>
+            </div>
+            <div class="metric-cell">
+              <div class="m-label">ATR Risk / Target Plan</div>
+              <div class="m-val" id="bullKpiPlan">—</div>
+              <div class="muted" style="font-size:11px;" id="bullKpiPlanSub">Stop / T1 / T2: —</div>
+            </div>
+          </div>
+
+          <!-- Chart + Active Signals Split -->
+          <div class="bullish-split-grid">
+            <div class="card" style="padding:14px;">
+              <div class="chart-header">
+                <span><strong id="bullishChartTitle">AAPL</strong> — Price + EMA20 / SMA50 / SMA200 + Detected Pattern Markers</span>
+                <span class="mono muted" id="bullishChartMeta">Loading...</span>
+              </div>
+              <div id="bullishChartContainer" style="height:330px;width:100%;"></div>
+            </div>
+
+            <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;max-height:395px;overflow-y:auto;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <h3 style="font-size:13.5px;">Active Bullish Signals</h3>
+                <span class="badge badge-tbd" id="bullishActiveBadge">0 signals</span>
+              </div>
+              <div id="bullishActiveSignals" style="display:flex;flex-direction:column;gap:8px;">
+                <div class="muted" style="font-size:12px;">Click "Analyze Trade Idea" to scan for active patterns.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 30-Day Signal Timeline -->
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Recent 30-Day Bullish Trigger Timeline</h3>
+                <p class="muted" style="font-size:12px;">Chronological sequence of detected patterns on this ticker and their historical 1,000-stock win rates.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Trigger Date</th>
+                    <th>Recency</th>
+                    <th>Pattern / Strategy</th>
+                    <th>Category</th>
+                    <th class="num">Close</th>
+                    <th class="num">5d Win%</th>
+                    <th class="num">20d Win%</th>
+                    <th class="num">20d Avg Ret</th>
+                    <th class="num">20d PF</th>
+                  </tr>
+                </thead>
+                <tbody id="bullishTimelineBody">
+                  <tr><td colspan="9" class="empty-state">No timeline loaded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Multi-Ticker Trade Ideas Screener -->
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h3>Trade Ideas Watchlist Screener</h3>
+                <p class="muted" style="font-size:12px;">Scan up to 30 of your trade ideas concurrently for active high-efficiency bullish patterns. Click any row to load its chart.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="ctrl-btn bullish-preset-list" data-list="AAPL,MSFT,NVDA,META,LLY,TSM,AMZN,GOOGL,AMD,AVGO,MA,NFLX">Mega-Cap Leaders</button>
+                <button class="ctrl-btn bullish-preset-list" data-list="NVDA,AMD,AVGO,TSM,MRVL,ARM,MU,SMCI,ASML,PLTR,SNOW,CRM">AI &amp; Semis</button>
+                <input id="bullishWatchlistInput" class="ctrl-input mono" value="AAPL,MSFT,NVDA,META,LLY,TSM,AMZN,GOOGL,AMD,AVGO,MA,NFLX" style="width:320px;" />
+                <button class="ctrl-btn-primary" id="btnBullishScreen">Scan Watchlist</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th class="num">Price</th>
+                    <th>Verdict</th>
+                    <th class="num">Score</th>
+                    <th class="num">Signals</th>
+                    <th>Best Active Pattern</th>
+                    <th class="num">20d Win%</th>
+                    <th class="num">20d Avg</th>
+                    <th>SuperTrend</th>
+                    <th class="num">RSI(14)</th>
+                    <th class="num">Rel Vol</th>
+                    <th class="num">Stop / Target</th>
+                  </tr>
+                </thead>
+                <tbody id="bullishScreenBody">
+                  <tr><td colspan="12" class="empty-state">Click "Scan Watchlist" to rank your trade ideas.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2-Year Empirical Pattern Leaderboard -->
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h3>2-Year Empirical Pattern Leaderboard (Top 1,000 US Stocks)</h3>
+                <p class="muted" style="font-size:12px;" id="bullishLibSummary">Real backtest performance across 2024-11-29 to 2026-11-27.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="bullishLibSearch" class="ctrl-input" placeholder="Filter patterns..." style="width:180px;" />
+                <div class="pill-group" id="bullishLibCatPills">
+                  <button class="pill active" data-cat="ALL">All (67)</button>
+                  <button class="pill" data-cat="Candle">Candles</button>
+                  <button class="pill" data-cat="Chart">Charts</button>
+                  <button class="pill" data-cat="Setup">Wyckoff/PA</button>
+                  <button class="pill" data-cat="Ind">Indicators</button>
+                  <button class="pill" data-cat="Strat">Strategies</button>
+                </div>
+              </div>
+            </div>
+            <div class="table-scroll" style="max-height:420px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Pattern / Strategy</th>
+                    <th>Category</th>
+                    <th class="num">Trades ($N$)</th>
+                    <th class="num">5d Win%</th>
+                    <th class="num">10d Win%</th>
+                    <th class="num">20d Win%</th>
+                    <th class="num">20d Avg Ret</th>
+                    <th class="num">20d PF</th>
+                    <th class="num">Edge vs Rnd</th>
+                    <th class="num">Beat SPY%</th>
+                  </tr>
+                </thead>
+                <tbody id="bullishLibBody">
+                  <tr><td colspan="10" class="empty-state">Loading 2-year benchmark table...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- TAB: PERFORMANCE LAB -->
         <section class="tab-panel" id="tab-analytics">
           <div class="page-head">
@@ -708,6 +901,7 @@
           <div class="drawer-company" id="drawerCompany">Loading...</div>
         </div>
         <div class="drawer-header-actions">
+          <button class="ctrl-btn" id="btnDrawerOpenBullish" style="padding:6px 10px;font-size:12px;">Bullish Lab ↗</button>
           <button class="ctrl-btn-primary" id="btnDrawerRunAcf" style="padding:6px 11px;font-size:12px;">Deep ACF 10-K Valuation</button>
           <a class="ctrl-btn" id="drawerTvLink" href="#" target="_blank" style="padding:6px 10px;font-size:12px;">TradingView ↗</a>
           <button class="icon-btn-subtle" id="btnCloseDrawer" aria-label="Close">✕</button>
@@ -721,6 +915,11 @@
             <span class="mono muted" id="drawerChartMeta"></span>
           </div>
           <div id="tvChartContainer" class="tv-chart-container"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h3>Bullish Pattern Confluence (Last 5D)</h3>
+          <div class="rule-chips" id="drawerBullishChips"></div>
         </div>
 
         <div class="drawer-section">

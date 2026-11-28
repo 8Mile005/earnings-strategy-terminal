@@ -625,6 +625,21 @@ def enrich_ticker(
     if include_chart:
         result["candles"] = tech["candles"]
         result["ema_200_series"] = tech["ema_200_series"]
+        try:
+            from .bullish_patterns import analyze_bullish_dataframe
+            b_res = analyze_bullish_dataframe(hist, lookback_days=5, symbol=ticker)
+            if not b_res.get("error"):
+                result["bullish_analysis"] = {
+                    "verdict": b_res["verdict"],
+                    "confluence_score": b_res["confluence_score"],
+                    "active_count": b_res["active_count"],
+                    "top_signal": b_res["top_signal"],
+                    "active_signals": b_res["active_signals"][:8],
+                    "trade_plan": b_res["trade_plan"],
+                    "markers": b_res["markers"],
+                }
+        except Exception:
+            pass
 
     return result
 

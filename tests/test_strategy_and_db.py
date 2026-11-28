@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from backend import database as db
+from backend.bullish_patterns import analyze_bullish_dataframe, get_pattern_leaderboard
 from backend.indicators import compute_all_indicators
 from backend.market_data import is_us_trading_day, trading_days_between
 from backend.strategy import evaluate_strategy
@@ -129,10 +130,38 @@ def test_us_trading_calendar():
     assert trading_days_between(date(2026, 11, 27), date(2026, 11, 30)) == 1
 
 
+def test_bullish_patterns_and_leaderboard():
+    lb = get_pattern_leaderboard()
+    assert len(lb["patterns"]) == 67
+    assert lb["summary"]["stocks_tested"] == 1000
+
+    dates = pd.bdate_range(end="2026-11-27", periods=260)
+    rng = np.random.default_rng(7)
+    returns = rng.normal(0.001, 0.015, size=len(dates))
+    close = 120.0 * np.cumprod(1.0 + returns)
+    # Engineer a clean 20-day breakout on the final bar
+    close[-1] = np.max(close[-25:-1]) * 1.03
+    open_p = close * 0.99
+    high = np.maximum(open_p, close) * 1.005
+    low = np.minimum(open_p, close) * 0.995
+    vol = rng.integers(1_000_000, 2_000_000, size=len(dates))
+    vol[-1] = 4_500_000
+
+    df = pd.DataFrame({"Open": open_p, "High": high, "Low": low, "Close": close, "Volume": vol}, index=dates)
+    res = analyze_bullish_dataframe(df, lookback_days=5, symbol="TEST")
+    assert "error" not in res
+    assert res["active_count"] >= 1
+    assert res["confluence_score"] > 0
+    assert res["trade_plan"]["stop_loss"] < res["trade_plan"]["entry_ref"]
+    assert res["trade_plan"]["target_2"] > res["trade_plan"]["entry_ref"]
+    assert len(res["candles"]) == 180
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
     test_us_trading_calendar()
+    test_bullish_patterns_and_leaderboard()
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
     print("ALL TESTS PASSED")

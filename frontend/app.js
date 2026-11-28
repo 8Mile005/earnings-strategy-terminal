@@ -19,6 +19,11 @@ const state = {
   chartInstance: null,
   currentDrawerTicker: null,
   acfLoadedOnce: false,
+  bullishLoadedOnce: false,
+  bullishChartInstance: null,
+  bullishLibrary: [],
+  bullishLibSummary: {},
+  bullishLibCat: "ALL",
 };
 
 const PRESETS = {
@@ -159,6 +164,10 @@ function switchTab(tab) {
   if (tab === "acf" && !state.acfLoadedOnce) {
     state.acfLoadedOnce = true;
     runAcfAnalyze();
+  }
+  if (tab === "bullish" && !state.bullishLoadedOnce) {
+    state.bullishLoadedOnce = true;
+    initBullishTab();
   }
 }
 
@@ -739,8 +748,21 @@ async function openStockDrawer(ticker, earningsDate, timing) {
     stBadge.textContent = `${d.strategy_status} ${d.strategy_score}/${d.strategy_max_score}`;
     stBadge.className = `badge ${d.strategy_status === "PASS" ? "badge-pass" : d.strategy_status === "WATCHLIST" ? "badge-watch" : "badge-fail"}`;
 
-    renderDrawerChart(d.candles || [], d.ema_200_series || []);
+    renderDrawerChart(d.candles || [], d.ema_200_series || [], d.bullish_analysis?.markers || []);
     document.getElementById("drawerChartMeta").textContent = `Price ${fmtPrice(d.price)} | EMA 200 ${fmtPrice(d.ema_200)}`;
+
+    const ba = d.bullish_analysis;
+    const bChips = document.getElementById("drawerBullishChips");
+    if (bChips) {
+      if (!ba || !ba.active_signals?.length) {
+        bChips.innerHTML = `<span class="badge badge-tbd">${ba?.verdict || "NO ACTIVE SIGNAL"} · Score ${ba?.confluence_score ?? 0}/100</span>`;
+      } else {
+        bChips.innerHTML = [
+          `<span class="badge ${ba.verdict === "HIGH CONVICTION" ? "badge-pass" : "badge-watch"}">${ba.verdict} (${ba.confluence_score}/100)</span>`,
+          ...ba.active_signals.map((s) => `<span class="badge badge-pass">✓ ${s.pattern} · ${s.winrate_20d}% WR (${s.bars_ago === 0 ? "Today" : s.bars_ago + "d ago"})</span>`),
+        ].join("");
+      }
+    }
 
     const chips = [
       ...(d.passed_rules || []).map((r) => `<span class="badge badge-pass">✓ ${r}</span>`),
@@ -802,6 +824,16 @@ async function openStockDrawer(ticker, earningsDate, timing) {
   }
 }
 
+document.getElementById("btnDrawerOpenBullish").addEventListener("click", () => {
+  if (!state.currentDrawerTicker) return;
+  document.getElementById("stockDrawerBackdrop").classList.add("hidden");
+  document.getElementById("bullishSymInput").value = state.currentDrawerTicker;
+  state.bullishLoadedOnce = true;
+  switchTab("bullish");
+  loadBullishLibrary();
+  runBullishAnalyze();
+});
+
 document.getElementById("btnDrawerRunAcf").addEventListener("click", () => {
   if (!state.currentDrawerTicker) return;
   document.getElementById("stockDrawerBackdrop").classList.add("hidden");
@@ -812,7 +844,7 @@ document.getElementById("btnDrawerRunAcf").addEventListener("click", () => {
   runAcfAnalyze();
 });
 
-function renderDrawerChart(candles, emaSeries) {
+function renderDrawerChart(candles, emaSeries, markers = []) {
   const container = document.getElementById("tvChartContainer");
   container.innerHTML = "";
   if (state.chartInstance) {
@@ -840,6 +872,9 @@ function renderDrawerChart(candles, emaSeries) {
     wickDownColor: "#f43f5e",
   });
   candleSeries.setData(candles);
+  if (markers.length) {
+    candleSeries.setMarkers(markers);
+  }
   if (emaSeries.length) {
     const emaLine = chart.addLineSeries({ color: "#3b82f6", lineWidth: 2, title: "EMA 200" });
     emaLine.setData(emaSeries);
@@ -1377,6 +1412,272 @@ document.getElementById("historySearch").addEventListener("input", loadHistory);
 document.getElementById("btnRunScan").addEventListener("click", () => runScan(true));
 document.getElementById("btnRunAgentCycle")?.addEventListener("click", runFullAgentCycle);
 window.openStockDrawer = openStockDrawer;
+
+// ==========================================
+// BULLISH IDEAS LAB (67 Backtested Strategies & Patterns)
+// ==========================================
+function bullishVerdictBadge(verdict) {
+  if (verdict === "HIGH CONVICTION") return `<span class="badge badge-pass">${verdict}</span>`;
+  if (verdict === "BULLISH SETUP") return `<span class="badge badge-watch">${verdict}</span>`;
+  if (verdict === "WATCH / FORMING") return `<span class="badge badge-bmo">${verdict}</span>`;
+  return `<span class="badge badge-tbd">${verdict || "NO SIGNAL"}</span>`;
+}
+
+function renderBullishChart(data) {
+  const container = document.getElementById("bullishChartContainer");
+  container.innerHTML = "";
+  if (state.bullishChartInstance) {
+    state.bullishChartInstance.remove();
+    state.bullishChartInstance = null;
+  }
+  const candles = data.candles || [];
+  if (!window.LightweightCharts || !candles.length) {
+    container.innerHTML = `<div class="empty-state">Chart unavailable</div>`;
+    return;
+  }
+  const chart = LightweightCharts.createChart(container, {
+    layout: { background: { color: "#111827" }, textColor: "#94a3b8" },
+    grid: { vertLines: { color: "rgba(148,163,184,0.08)" }, horzLines: { color: "rgba(148,163,184,0.08)" } },
+    rightPriceScale: { borderColor: "rgba(148,163,184,0.2)" },
+    timeScale: { borderColor: "rgba(148,163,184,0.2)" },
+    width: container.clientWidth || 680,
+    height: 330,
+  });
+  state.bullishChartInstance = chart;
+
+  const candleSeries = chart.addCandlestickSeries({
+    upColor: "#10b981",
+    downColor: "#f43f5e",
+    borderVisible: false,
+    wickUpColor: "#10b981",
+    wickDownColor: "#f43f5e",
+  });
+  candleSeries.setData(candles);
+  if (data.markers && data.markers.length) {
+    candleSeries.setMarkers(data.markers);
+  }
+  if (data.ema20_series?.length) {
+    chart.addLineSeries({ color: "#38bdf8", lineWidth: 1.5, title: "EMA 20" }).setData(data.ema20_series);
+  }
+  if (data.sma50_series?.length) {
+    chart.addLineSeries({ color: "#f59e0b", lineWidth: 1.5, title: "SMA 50" }).setData(data.sma50_series);
+  }
+  if (data.sma200_series?.length) {
+    chart.addLineSeries({ color: "#a855f7", lineWidth: 2, title: "SMA 200" }).setData(data.sma200_series);
+  }
+  chart.timeScale().fitContent();
+}
+
+function renderBullishAnalysis(d) {
+  const tr = d.trend || {};
+  const tp = d.trade_plan || {};
+  const top = d.top_signal;
+
+  const vEl = document.getElementById("bullKpiVerdict");
+  vEl.innerHTML = bullishVerdictBadge(d.verdict);
+  document.getElementById("bullKpiScoreSub").textContent = `Confluence Score: ${d.confluence_score}/100 · ${d.active_count} active (last ${d.lookback_days}d)`;
+
+  document.getElementById("bullKpiTopPat").textContent = top ? `${top.pattern} (${top.winrate_20d}%)` : "None Active";
+  document.getElementById("bullKpiTopStats").textContent = top
+    ? `20d Avg ${fmtPct(top.avg_ret_20d)} · PF ${top.pf_20d} · Edge +${top.edge_vs_random_20d}%`
+    : "Try expanding lookback to 10 days or scan watchlist";
+
+  document.getElementById("bullKpiTrend").textContent = `${tr.supertrend_bullish ? "SuperTrend BULL" : "SuperTrend BEAR"} · ${tr.above_sma200 ? ">200 SMA" : "<200 SMA"}`;
+  document.getElementById("bullKpiTrendSub").textContent = `RSI(14) ${fmtNum(tr.rsi14, 1)} · RSI(2) ${fmtNum(tr.rsi2, 1)} · RelVol ${tr.rel_vol_ratio ?? "—"}x`;
+
+  document.getElementById("bullKpiPlan").textContent = `${fmtPrice(tp.entry_ref)} → ${fmtPrice(tp.target_2)}`;
+  document.getElementById("bullKpiPlanSub").textContent = `Stop ${fmtPrice(tp.stop_loss)} (-${tp.risk_pct}%) · T1 ${fmtPrice(tp.target_1)} · ATR $${tp.atr14}`;
+
+  document.getElementById("bullishChartTitle").textContent = `${d.symbol} (${fmtPrice(tr.price)})`;
+  document.getElementById("bullishChartMeta").textContent = `As of ${d.as_of} · EMA20 ${fmtPrice(tr.ema20)} · SMA50 ${fmtPrice(tr.sma50)} · SMA200 ${fmtPrice(tr.sma200)}`;
+  renderBullishChart(d);
+
+  const badge = document.getElementById("bullishActiveBadge");
+  badge.textContent = `${d.active_count} signal${d.active_count === 1 ? "" : "s"}`;
+  badge.className = `badge ${d.active_count > 0 ? "badge-pass" : "badge-tbd"}`;
+
+  const sigWrap = document.getElementById("bullishActiveSignals");
+  if (!d.active_signals?.length) {
+    sigWrap.innerHTML = `<div class="empty-state" style="padding:20px;">No bullish pattern triggered in the last ${d.lookback_days} trading day(s) for ${d.symbol}. Check the 30-day timeline below or increase lookback.</div>`;
+  } else {
+    sigWrap.innerHTML = d.active_signals
+      .map((s) => `
+        <div class="bullish-sig-card">
+          <div class="bullish-sig-head">
+            <strong style="font-size:13px;">${s.pattern}</strong>
+            <span class="badge ${s.winrate_20d >= 58 ? "badge-pass" : "badge-watch"}">${s.winrate_20d}% 20d WR</span>
+          </div>
+          <div class="bullish-sig-stats">
+            <span>Triggered: ${s.trigger_date} (${s.bars_ago === 0 ? "Today" : s.bars_ago + "d ago"})</span>
+            <span>5d WR: ${s.winrate_5d}%</span>
+            <span>20d Avg: ${fmtPct(s.avg_ret_20d)}</span>
+            <span>PF: ${s.pf_20d}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px;line-height:1.4;">${s.description}</div>
+        </div>`)
+      .join("");
+  }
+
+  const tlBody = document.getElementById("bullishTimelineBody");
+  const tl = d.recent_timeline || [];
+  tlBody.innerHTML = !tl.length
+    ? `<tr><td colspan="9" class="empty-state">No bullish patterns triggered in the past 30 trading days.</td></tr>`
+    : tl
+        .map((s) => `
+          <tr>
+            <td class="mono">${s.trigger_date}</td>
+            <td class="mono">${s.bars_ago === 0 ? "<span class='badge badge-pass'>Today</span>" : s.bars_ago + "d ago"}</td>
+            <td><strong>${s.pattern}</strong></td>
+            <td><span class="badge badge-tbd">${s.category}</span></td>
+            <td class="num">${fmtPrice(s.trigger_close)}</td>
+            <td class="num">${s.winrate_5d}%</td>
+            <td class="num ${s.winrate_20d >= 58 ? "text-emerald" : ""}"><strong>${s.winrate_20d}%</strong></td>
+            <td class="num text-emerald">${fmtPct(s.avg_ret_20d)}</td>
+            <td class="num">${s.pf_20d}</td>
+          </tr>`)
+        .join("");
+}
+
+async function runBullishAnalyze() {
+  const sym = (document.getElementById("bullishSymInput").value || "AAPL").trim().toUpperCase();
+  const lb = document.getElementById("bullishLookbackSelect").value || "5";
+  document.getElementById("bullishChartMeta").textContent = `Scanning ${sym}...`;
+  try {
+    const data = await apiFetch(`/api/bullish/analyze?symbol=${encodeURIComponent(sym)}&lookback_days=${encodeURIComponent(lb)}`);
+    renderBullishAnalysis(data);
+  } catch (err) {
+    showToast(`Bullish Lab Error: ${err.message}`);
+    document.getElementById("bullishChartMeta").textContent = err.message;
+  }
+}
+
+async function runBullishScreen() {
+  const tickers = document.getElementById("bullishWatchlistInput").value.trim();
+  const lb = document.getElementById("bullishLookbackSelect").value || "5";
+  const tbody = document.getElementById("bullishScreenBody");
+  tbody.innerHTML = `<tr><td colspan="12" class="empty-state">Scanning trade ideas across 66 bullish patterns...</td></tr>`;
+  try {
+    const data = await apiFetch(`/api/bullish/screen?tickers=${encodeURIComponent(tickers)}&lookback_days=${encodeURIComponent(lb)}`);
+    const rows = data.results || [];
+    tbody.innerHTML = !rows.length
+      ? `<tr><td colspan="12" class="empty-state">No tickers scanned.</td></tr>`
+      : rows
+          .map((r) => {
+            if (r.error) return `<tr><td class="mono"><strong>${r.symbol}</strong></td><td colspan="11" class="muted">${r.error}</td></tr>`;
+            return `
+              <tr data-bull-sym="${r.symbol}">
+                <td><strong class="mono">${r.symbol}</strong></td>
+                <td class="num">${fmtPrice(r.price)}</td>
+                <td>${bullishVerdictBadge(r.verdict)}</td>
+                <td class="num"><strong>${r.confluence_score}</strong></td>
+                <td class="num">${r.active_count}</td>
+                <td>${r.top_pattern ? `<strong>${r.top_pattern}</strong> <span class="muted">(${r.top_bars_ago === 0 ? "Today" : r.top_bars_ago + "d"})</span>` : "<span class='muted'>—</span>"}</td>
+                <td class="num ${r.top_winrate_20d >= 58 ? "text-emerald" : ""}">${r.top_winrate_20d != null ? r.top_winrate_20d + "%" : "—"}</td>
+                <td class="num text-emerald">${r.top_avg_ret_20d != null ? fmtPct(r.top_avg_ret_20d) : "—"}</td>
+                <td><span class="badge ${r.supertrend_bullish ? "badge-pass" : "badge-fail"}">${r.supertrend_bullish ? "BULL" : "BEAR"}</span></td>
+                <td class="num">${fmtNum(r.rsi14, 1)}</td>
+                <td class="num">${r.rel_vol_ratio != null ? r.rel_vol_ratio + "x" : "—"}</td>
+                <td class="num muted">${fmtPrice(r.stop_loss)} / ${fmtPrice(r.target_2)}</td>
+              </tr>`;
+          })
+          .join("");
+    tbody.querySelectorAll("tr[data-bull-sym]").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        document.getElementById("bullishSymInput").value = tr.dataset.bullSym;
+        runBullishAnalyze();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="12" class="empty-state text-rose">${err.message}</td></tr>`;
+  }
+}
+
+async function loadBullishLibrary() {
+  if (state.bullishLibrary.length) {
+    renderBullishLibrary();
+    return;
+  }
+  try {
+    const data = await apiFetch("/api/bullish/library");
+    state.bullishLibrary = data.patterns || [];
+    state.bullishLibSummary = data.summary || {};
+    const sm = state.bullishLibSummary;
+    if (sm.stocks_tested) {
+      document.getElementById("bullishLibSummary").textContent =
+        `Top ${sm.stocks_tested} US Stocks (${sm.date_start} to ${sm.date_end}) · SPY 2Y: +${sm.spy_2y_return_pct}% · Random 20d WinRate: ${sm.baseline_winrate_20d}% (+${sm.baseline_avgret_20d}%)`;
+    }
+    renderBullishLibrary();
+  } catch (err) {
+    document.getElementById("bullishLibBody").innerHTML = `<tr><td colspan="10" class="empty-state text-rose">${err.message}</td></tr>`;
+  }
+}
+
+function renderBullishLibrary() {
+  const q = (document.getElementById("bullishLibSearch").value || "").trim().toLowerCase();
+  const cat = state.bullishLibCat;
+  const rows = state.bullishLibrary.filter((p) => {
+    if (cat !== "ALL" && p.category !== cat) return false;
+    if (q && !p.name.toLowerCase().includes(q) && !(p.description || "").toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const tbody = document.getElementById("bullishLibBody");
+  tbody.innerHTML = !rows.length
+    ? `<tr><td colspan="10" class="empty-state">No patterns match filter.</td></tr>`
+    : rows
+        .map((p) => `
+          <tr title="${(p.description || "").replace(/"/g, "&quot;")}">
+            <td><strong>${p.name}</strong></td>
+            <td><span class="badge badge-tbd">${p.category}</span></td>
+            <td class="num">${p.trades_n.toLocaleString()}</td>
+            <td class="num">${p.winrate_5d}%</td>
+            <td class="num">${p.winrate_10d}%</td>
+            <td class="num ${p.winrate_20d >= 58 ? "text-emerald" : ""}"><strong>${p.winrate_20d}%</strong></td>
+            <td class="num ${p.avg_ret_20d > 0 ? "text-emerald" : "text-rose"}">${fmtPct(p.avg_ret_20d)}</td>
+            <td class="num">${p.pf_20d}</td>
+            <td class="num ${p.edge_vs_random_20d > 0 ? "text-emerald" : "text-rose"}">${fmtPct(p.edge_vs_random_20d)}</td>
+            <td class="num">${p.beat_spy_20d}%</td>
+          </tr>`)
+        .join("");
+}
+
+function initBullishTab() {
+  loadBullishLibrary();
+  runBullishAnalyze();
+}
+
+document.getElementById("btnBullishAnalyze").addEventListener("click", runBullishAnalyze);
+document.getElementById("bullishSymInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") runBullishAnalyze();
+});
+document.getElementById("bullishLookbackSelect").addEventListener("change", runBullishAnalyze);
+document.querySelectorAll(".bullish-quick-sym").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.getElementById("bullishSymInput").value = b.dataset.sym;
+    runBullishAnalyze();
+  });
+});
+document.getElementById("btnBullishScreen").addEventListener("click", runBullishScreen);
+document.querySelectorAll(".bullish-preset-list").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.getElementById("bullishWatchlistInput").value = b.dataset.list;
+    runBullishScreen();
+  });
+});
+document.getElementById("btnBullishLoadEarningsPass").addEventListener("click", () => {
+  const passTickers = (state.stocks || [])
+    .filter((s) => s.strategy_status === "PASS")
+    .map((s) => s.ticker)
+    .slice(0, 25);
+  if (!passTickers.length) {
+    showToast("No cached Earnings PASS tickers yet — run a Live Scan first or enter custom tickers.");
+    return;
+  }
+  document.getElementById("bullishWatchlistInput").value = passTickers.join(",");
+  runBullishScreen();
+});
+document.getElementById("bullishLibSearch").addEventListener("input", renderBullishLibrary);
+bindPillGroup("bullishLibCatPills", "cat", "bullishLibCat", renderBullishLibrary);
 
 // Boot
 (async function init() {
