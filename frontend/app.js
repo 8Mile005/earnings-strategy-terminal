@@ -543,6 +543,26 @@ function renderStrategyRows(rows, tbodyEl, emptyMsg) {
           ? `<span class="text-rose">▼</span>`
           : "";
 
+      const emaDiffPct =
+        s.price != null && s.ema_200 != null && s.ema_200 > 0
+          ? (((s.price - s.ema_200) / s.ema_200) * 100).toFixed(1)
+          : null;
+      const emaDistHtml =
+        emaDiffPct != null
+          ? `<span class="ema-dist ${Number(emaDiffPct) >= 0 ? "text-emerald" : "text-rose"}">${Number(emaDiffPct) >= 0 ? "+" : ""}${emaDiffPct}%</span>`
+          : "";
+
+      const rsiCellHtml =
+        s.rsi != null
+          ? `<div class="rsi-cell">
+               <span>${fmtNum(s.rsi, 2)}</span>
+               <div class="rsi-track" title="Target RSI Zone 35–65">
+                 <div class="rsi-zone"></div>
+                 <div class="rsi-dot" style="left:${Math.max(4, Math.min(96, s.rsi))}%;"></div>
+               </div>
+             </div>`
+          : "—";
+
       const relVolBadge =
         s.rel_vol_label === "GOOD"
           ? `<span class="badge badge-pass">GOOD ${s.rel_vol_ratio ?? ""}x</span>`
@@ -572,10 +592,10 @@ function renderStrategyRows(rows, tbodyEl, emptyMsg) {
           <td class="num">${s.earnings_volatility != null ? `${s.earnings_volatility.toFixed(2)}%` : "—"}</td>
           <td class="num ${s.dmi > 0 ? "text-emerald" : s.dmi < 0 ? "text-rose" : ""}">${s.dmi != null ? (s.dmi > 0 ? `+${s.dmi}` : s.dmi) : "—"}</td>
           <td class="num">${fmtNum(s.adx, 2)}</td>
-          <td class="num">${fmtNum(s.rsi, 2)}</td>
+          <td class="num">${rsiCellHtml}</td>
           <td>${relVolBadge}</td>
           <td class="num">${s.volatility_weekly != null ? `${s.volatility_weekly.toFixed(2)}%` : "—"}</td>
-          <td class="num">${emaArrow} ${fmtPrice(s.ema_200)}</td>
+          <td class="num">${emaArrow} ${fmtPrice(s.ema_200)}${emaDistHtml}</td>
           <td class="num">${s.shares_float != null ? `${s.shares_float.toFixed(1)}M` : "—"}</td>
           <td class="num">${s.inst_ownership != null ? `${s.inst_ownership.toFixed(1)}%` : "—"}</td>
           <td class="num">${s.short_float != null ? `${s.short_float.toFixed(2)}%` : "—"}</td>
@@ -978,6 +998,13 @@ function renderAcfAnalysis(payload) {
   badge.textContent = m.signal;
   badge.className = "badge " + acfSignalClass(m.signal);
   document.getElementById("acfTotalScore").textContent = m.score.toFixed(1);
+  const ringArc = document.getElementById("acfRingArc");
+  if (ringArc) {
+    const pct = Math.max(0, Math.min(100, Number(m.score) || 0));
+    const circ = 163.36;
+    ringArc.setAttribute("stroke-dashoffset", (circ * (1 - pct / 100)).toFixed(2));
+    ringArc.setAttribute("stroke", pct >= 70 ? "#10b981" : pct >= 50 ? "#f59e0b" : "#f43f5e");
+  }
   document.getElementById("acfActionSummary").textContent = m.action_summary;
 
   document.getElementById("acfKpiPrice").textContent = fmtMoney(m.live_price);
@@ -999,18 +1026,30 @@ function renderAcfAnalysis(payload) {
   document.getElementById("acfTpTarget").textContent = fmtMoney(m.trade_plan.target_exit);
   document.getElementById("acfTpRR").textContent = `${m.trade_plan.risk_reward}x`;
 
+  const stopP = Number(m.trade_plan.stop_loss) || 0;
+  const targetP = Number(m.trade_plan.target_exit) || 0;
+  const nowP = Number(m.live_price) || 0;
+  document.getElementById("acfLadderStop").textContent = `Stop ${fmtMoney(stopP)}`;
+  document.getElementById("acfLadderNow").textContent = `Now ${fmtMoney(nowP)}`;
+  document.getElementById("acfLadderTarget").textContent = `Target ${fmtMoney(targetP)}`;
+  const ladderPin = document.getElementById("acfLadderPin");
+  if (ladderPin && targetP > stopP) {
+    const pos = Math.max(4, Math.min(96, ((nowP - stopP) / (targetP - stopP)) * 100));
+    ladderPin.style.left = `${pos.toFixed(1)}%`;
+  }
+
   const pillarDefs = [
-    ["1. Capital Allocation & Shareholder TSR (W1–W2)", m.pillars.quality_value, 20],
-    ["2. Working Capital Velocity & Liquidity (W3–W4)", m.pillars.working_capital, 20],
-    ["3. Solvency & Financial Risk Guardrail (W5, W7–W8)", m.pillars.solvency_risk, 20],
-    ["4. Blended DCF/DDM/Multiple + Monte Carlo (W6)", m.pillars.valuation_mc, 25],
-    ["5. Long-Only Technical Entry Trend", m.pillars.technical_trend, 15],
+    ["1. Capital Allocation & Shareholder TSR (W1–W2)", m.pillars.quality_value, 20, "c1"],
+    ["2. Working Capital Velocity & Liquidity (W3–W4)", m.pillars.working_capital, 20, "c2"],
+    ["3. Solvency & Financial Risk Guardrail (W5, W7–W8)", m.pillars.solvency_risk, 20, "c3"],
+    ["4. Blended DCF/DDM/Multiple + Monte Carlo (W6)", m.pillars.valuation_mc, 25, "c4"],
+    ["5. Long-Only Technical Entry Trend", m.pillars.technical_trend, 15, "c5"],
   ];
   document.getElementById("acfPillarsContainer").innerHTML = pillarDefs
-    .map(([lbl, val, mx]) => `
+    .map(([lbl, val, mx, cls]) => `
       <div>
         <div style="display:flex;justify-content:space-between;font-size:12px;"><span>${lbl}</span><strong class="mono">${val} / ${mx}</strong></div>
-        <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, (val / mx) * 100)}%"></div></div>
+        <div class="bar-bg"><div class="bar-fill ${cls}" style="width:${Math.min(100, (val / mx) * 100)}%"></div></div>
       </div>`)
     .join("");
 
@@ -1241,7 +1280,8 @@ function renderAnalytics() {
         ${Object.entries(buckets)
           .map(([name, st]) => `
             <div class="factor-row">
-              <div><strong>${name}</strong> <span class="muted">(${st.evaluated}/${st.count})</span></div>
+              <div style="min-width:130px;"><strong>${name}</strong> <span class="muted">(${st.evaluated}/${st.count})</span></div>
+              <div class="factor-bar-wrap"><div class="factor-bar-fill" style="width:${st.win_rate != null ? Math.min(100, st.win_rate) : 0}%"></div></div>
               <div class="mono">Win: <strong>${st.win_rate != null ? `${st.win_rate}%` : "—"}</strong> <span class="${pctClass(st.avg_return)}" style="margin-left:8px;">${fmtPct(st.avg_return)}</span></div>
             </div>`)
           .join("")}
@@ -1502,16 +1542,16 @@ function renderBullishAnalysis(d) {
   } else {
     sigWrap.innerHTML = d.active_signals
       .map((s) => `
-        <div class="bullish-sig-card">
+        <div class="bullish-sig-card ${s.winrate_20d >= 58 ? "edge-high" : s.winrate_20d >= 53 ? "edge-mid" : ""}">
           <div class="bullish-sig-head">
-            <strong style="font-size:13px;">${s.pattern}</strong>
+            <strong style="font-size:13px;color:#fff;">${s.pattern}</strong>
             <span class="badge ${s.winrate_20d >= 58 ? "badge-pass" : "badge-watch"}">${s.winrate_20d}% 20d WR</span>
           </div>
           <div class="bullish-sig-stats">
-            <span>Triggered: ${s.trigger_date} (${s.bars_ago === 0 ? "Today" : s.bars_ago + "d ago"})</span>
-            <span>5d WR: ${s.winrate_5d}%</span>
-            <span>20d Avg: ${fmtPct(s.avg_ret_20d)}</span>
-            <span>PF: ${s.pf_20d}</span>
+            <span class="bullish-stat-chip">${s.bars_ago === 0 ? "Today" : s.bars_ago + "d ago"} · ${s.trigger_date}</span>
+            <span class="bullish-stat-chip">5d WR: ${s.winrate_5d}%</span>
+            <span class="bullish-stat-chip text-emerald">20d Avg: ${fmtPct(s.avg_ret_20d)}</span>
+            <span class="bullish-stat-chip">PF: ${s.pf_20d}</span>
           </div>
           <div class="muted" style="font-size:11.5px;line-height:1.4;">${s.description}</div>
         </div>`)
@@ -1632,7 +1672,12 @@ function renderBullishLibrary() {
             <td class="num">${p.trades_n.toLocaleString()}</td>
             <td class="num">${p.winrate_5d}%</td>
             <td class="num">${p.winrate_10d}%</td>
-            <td class="num ${p.winrate_20d >= 58 ? "text-emerald" : ""}"><strong>${p.winrate_20d}%</strong></td>
+            <td class="num ${p.winrate_20d >= 58 ? "text-emerald" : ""}">
+              <div class="inline-edge-bar">
+                <div class="inline-edge-track"><div class="inline-edge-fill" style="width:${Math.min(100, p.winrate_20d)}%"></div></div>
+                <strong>${p.winrate_20d}%</strong>
+              </div>
+            </td>
             <td class="num ${p.avg_ret_20d > 0 ? "text-emerald" : "text-rose"}">${fmtPct(p.avg_ret_20d)}</td>
             <td class="num">${p.pf_20d}</td>
             <td class="num ${p.edge_vs_random_20d > 0 ? "text-emerald" : "text-rose"}">${fmtPct(p.edge_vs_random_20d)}</td>

@@ -525,14 +525,23 @@
           <!-- Hero KPI & Trade Plan -->
           <div class="bento-grid" style="margin-bottom:16px;">
             <div class="card" style="padding:18px;">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px;">
+              <div class="acf-hero-top">
                 <div>
                   <span class="delta-pill blue" id="acfSourceTag">SEC EDGAR 10-K</span>
                   <h2 id="acfCompanyTitle" style="margin-top:6px;font-size:19px;">Select or enter a ticker</h2>
                 </div>
-                <div style="text-align:right;">
-                  <span id="acfSignalBadge" class="badge badge-pass">—</span>
-                  <div class="mono" style="font-size:13px;margin-top:4px;">Score: <strong id="acfTotalScore">—</strong> / 100</div>
+                <div class="acf-score-wrap">
+                  <div style="text-align:right;">
+                    <span id="acfSignalBadge" class="badge badge-pass">—</span>
+                    <div class="muted mono" style="font-size:11px;margin-top:4px;">5-Pillar Score</div>
+                  </div>
+                  <div class="acf-ring" id="acfScoreRing">
+                    <svg width="64" height="64" viewBox="0 0 64 64">
+                      <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="6"/>
+                      <circle id="acfRingArc" cx="32" cy="32" r="26" fill="none" stroke="#10b981" stroke-width="6" stroke-linecap="round" stroke-dasharray="163.36" stroke-dashoffset="163.36"/>
+                    </svg>
+                    <span class="acf-ring-val" id="acfTotalScore">—</span>
+                  </div>
                 </div>
               </div>
               <p id="acfActionSummary" class="muted" style="margin-bottom:14px;font-size:12.5px;">Click Analyze 10-K or open any earnings stock and click "Run Deep ACF 10-K Valuation".</p>
@@ -556,6 +565,14 @@
                 <div class="factor-row"><span>Stop-Loss</span><strong class="mono text-rose" id="acfTpStop">—</strong></div>
                 <div class="factor-row"><span>Fair Value Target</span><strong class="mono text-emerald" id="acfTpTarget">—</strong></div>
                 <div class="factor-row"><span>Reward / Risk Ratio</span><strong class="mono" id="acfTpRR">—</strong></div>
+              </div>
+              <div class="price-ladder" id="acfPriceLadder">
+                <div class="ladder-labels">
+                  <span id="acfLadderStop">Stop —</span>
+                  <span id="acfLadderNow">Now —</span>
+                  <span id="acfLadderTarget">Target —</span>
+                </div>
+                <div class="ladder-track"><div class="ladder-pin" id="acfLadderPin" style="left:50%;"></div></div>
               </div>
             </div>
           </div>
@@ -677,25 +694,45 @@
 
           <!-- Single Idea KPIs -->
           <div class="kpi-row" id="bullishKpiRow">
-            <div class="metric-cell">
-              <div class="m-label">Confluence Verdict</div>
-              <div class="m-val" id="bullKpiVerdict">—</div>
-              <div class="muted" style="font-size:11px;" id="bullKpiScoreSub">Score: —/100</div>
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Confluence Verdict</span>
+                <span class="kpi-ico emerald">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid"><span id="bullKpiVerdict">—</span></div>
+              <div class="kpi-sub" id="bullKpiScoreSub">Score: —/100</div>
             </div>
-            <div class="metric-cell">
-              <div class="m-label">Top Active Setup (20d Win Rate)</div>
-              <div class="m-val" id="bullKpiTopPat">—</div>
-              <div class="muted" style="font-size:11px;" id="bullKpiTopStats">Backtest edge: —</div>
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Top Active Setup (20d WR)</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid"><span class="kpi-num" style="font-size:17px;" id="bullKpiTopPat">—</span></div>
+              <div class="kpi-sub" id="bullKpiTopStats">Backtest edge: —</div>
             </div>
-            <div class="metric-cell">
-              <div class="m-label">Trend &amp; Momentum State</div>
-              <div class="m-val" id="bullKpiTrend">—</div>
-              <div class="muted" style="font-size:11px;" id="bullKpiTrendSub">RSI / Rel Vol: —</div>
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>Trend &amp; Momentum State</span>
+                <span class="kpi-ico">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid"><span class="kpi-num" style="font-size:16px;" id="bullKpiTrend">—</span></div>
+              <div class="kpi-sub" id="bullKpiTrendSub">RSI / Rel Vol: —</div>
             </div>
-            <div class="metric-cell">
-              <div class="m-label">ATR Risk / Target Plan</div>
-              <div class="m-val" id="bullKpiPlan">—</div>
-              <div class="muted" style="font-size:11px;" id="bullKpiPlanSub">Stop / T1 / T2: —</div>
+            <div class="kpi-box">
+              <div class="kpi-top">
+                <span>ATR Risk / Target Plan</span>
+                <span class="kpi-ico amber">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                </span>
+              </div>
+              <div class="kpi-mid"><span class="kpi-num" style="font-size:18px;" id="bullKpiPlan">—</span></div>
+              <div class="kpi-sub" id="bullKpiPlanSub">Stop / T1 / T2: —</div>
             </div>
           </div>
 
@@ -814,7 +851,7 @@
                   <tr>
                     <th>Pattern / Strategy</th>
                     <th>Category</th>
-                    <th class="num">Trades ($N$)</th>
+                    <th class="num">Trades (N)</th>
                     <th class="num">5d Win%</th>
                     <th class="num">10d Win%</th>
                     <th class="num">20d Win%</th>
