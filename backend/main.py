@@ -39,6 +39,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 async def lifespan(_: FastAPI):
     init_db()
     main_agent.start_background_loop()
+    recommendation_agent.warm_in_background(delay_sec=18.0)
     try:
         yield
     finally:

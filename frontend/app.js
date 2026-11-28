@@ -1759,44 +1759,44 @@ function renderRecKpis(data) {
     <div class="kpi-box">
       <div class="kpi-top">
         <span>Actionable Buy Signals</span>
-        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
+        <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
       </div>
-      <div class="kpi-val-line">
-        <span class="kpi-val">${(sum.strong_buy_count || 0) + (sum.buy_count || 0)}</span>
-        <span class="kpi-delta up">${sum.strong_buy_count || 0} Strong · ${sum.buy_count || 0} Buy</span>
+      <div class="kpi-mid">
+        <span class="kpi-num">${(sum.strong_buy_count || 0) + (sum.buy_count || 0)}</span>
+        <span class="delta-pill pos">${sum.strong_buy_count || 0} Strong · ${sum.buy_count || 0} Buy</span>
       </div>
       <div class="kpi-sub">from ${sum.scanned_count || 0} multi-strategy candidates</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
         <span>#1 Composite Pick</span>
-        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
+        <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
       </div>
-      <div class="kpi-val-line">
-        <span class="kpi-val">${top ? top.symbol : "—"}</span>
-        <span class="kpi-delta ${top && top.composite_score >= 65 ? "up" : "neutral"}">${top ? `${top.composite_score}/100` : "—"}</span>
+      <div class="kpi-mid">
+        <span class="kpi-num">${top ? top.symbol : "—"}</span>
+        <span class="delta-pill ${top && top.composite_score >= 65 ? "pos" : "blue"}">${top ? `${top.composite_score}/100` : "—"}</span>
       </div>
       <div class="kpi-sub">${top ? `${top.aligned_count}/${top.total_engines} engines aligned (${top.action})` : "Run scan"}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
         <span>Locked Target R:R</span>
-        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+        <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
       </div>
-      <div class="kpi-val-line">
-        <span class="kpi-val text-emerald">3.00 : 1</span>
-        <span class="kpi-delta up">+$${(riskUsd * 3).toLocaleString()} TP</span>
+      <div class="kpi-mid">
+        <span class="kpi-num text-emerald">3.00:1</span>
+        <span class="delta-pill pos">+$${(riskUsd * 3).toLocaleString()} TP</span>
       </div>
-      <div class="kpi-sub">${topPlan ? `Risk -$${riskUsd} → +${topPlan.reward_pct}% target (${top.symbol})` : `Risk -$${riskUsd} per trade`}</div>
+      <div class="kpi-sub">${topPlan ? `Risk -$${riskUsd} → +${topPlan.reward_pct}% (${top.symbol})` : `Risk -$${riskUsd} per trade`}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
         <span>Engines Synthesized</span>
-        <span class="kpi-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+        <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
       </div>
-      <div class="kpi-val-line">
-        <span class="kpi-val">3 / 3</span>
-        <span class="kpi-delta neutral">${data?.agent?.state || "READY"}</span>
+      <div class="kpi-mid">
+        <span class="kpi-num">3 / 3</span>
+        <span class="delta-pill blue">${data?.agent?.state || "READY"}</span>
       </div>
       <div class="kpi-sub">Earnings · Bullish 67 · ACF 10-K (${sum.historical_pass_eval || 0} hist evals)</div>
     </div>

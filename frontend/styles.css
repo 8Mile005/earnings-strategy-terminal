@@ -1003,6 +1003,11 @@ body {
   gap: 8px;
 }
 .rec-pillar-card.aligned { border-color: rgba(16, 185, 129, 0.3); }
+.detail-rows { display: flex; flex-direction: column; gap: 6px; }
+.detail-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; padding: 5px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.08); }
+.detail-row:last-child { border-bottom: none; padding-bottom: 0; }
+.detail-row span { color: var(--text-muted); white-space: nowrap; }
+.detail-row strong { text-align: right; color: var(--text); font-weight: 600; }
 .rec-rationale-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .rec-rationale-item {
   font-size: 12px;

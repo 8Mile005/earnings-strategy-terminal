@@ -248,7 +248,11 @@ class RecommendationAgent:
 
         # 1. Score Pre-Earnings / Teacher Strategy (0-100)
         days_before = earnings_res.get("days_before_earnings")
-        has_upcoming_earnings = days_before is not None and 0 <= int(days_before) <= 7
+        has_upcoming_earnings = (
+            bool(earnings_res.get("earnings_date"))
+            and days_before is not None
+            and 0 <= int(days_before) <= 7
+        )
         t_score = earnings_res.get("strategy_score") or 0
         t_max = earnings_res.get("strategy_max_score") or 11
         t_status = earnings_res.get("strategy_status") or "N/A"
@@ -271,20 +275,25 @@ class RecommendationAgent:
         # 3. Score ACF 10-K Fundamental Engine (0-100)
         acf_available = acf_res is not None and not acf_res.get("error")
         acf_pct = float((acf_res or {}).get("score") or 0.0)
+        acf_sig = str((acf_res or {}).get("signal") or "")
         acf_fv = ((acf_res or {}).get("valuation") or {}).get("blended_fv")
         acf_upside = ((acf_res or {}).get("valuation") or {}).get("upside")
         acf_mc_prob = ((acf_res or {}).get("monte_carlo") or {}).get("prob_undervalued")
-        acf_bullish = acf_available and (acf_pct >= 60.0 or (acf_upside is not None and acf_upside > 0.12 and acf_pct >= 50.0))
+        acf_avoid = "AVOID" in acf_sig.upper()
+        acf_effective = min(acf_pct, 42.0) if acf_avoid else acf_pct
+        acf_bullish = acf_available and (not acf_avoid) and (
+            acf_pct >= 60.0 or (acf_upside is not None and acf_upside > 0.12 and acf_pct >= 50.0)
+        )
 
         # Weighted Composite Conviction Score
         if has_upcoming_earnings and acf_available:
-            composite = 0.32 * earn_pct + 0.36 * bull_pct + 0.32 * acf_pct
+            composite = 0.32 * earn_pct + 0.36 * bull_pct + 0.32 * acf_effective
         elif has_upcoming_earnings and not acf_available:
             composite = 0.48 * earn_pct + 0.52 * bull_pct if bull_available else earn_pct
         elif acf_available and bull_available:
-            composite = 0.20 * earn_pct + 0.42 * bull_pct + 0.38 * acf_pct
+            composite = 0.20 * earn_pct + 0.42 * bull_pct + 0.38 * acf_effective
         elif acf_available:
-            composite = 0.35 * earn_pct + 0.65 * acf_pct
+            composite = 0.35 * earn_pct + 0.65 * acf_effective
         else:
             composite = 0.35 * earn_pct + 0.65 * bull_pct
         composite = round(_clamp(composite, 0.0, 100.0), 1)
@@ -561,6 +570,18 @@ class RecommendationAgent:
             self.state = "ERROR"
             self.last_error = str(exc)
             raise
+
+    def warm_in_background(self, delay_sec: float = 20.0) -> None:
+        """Pre-warm the 3:1 recommendation cache after initial earnings scan settles."""
+        def _worker() -> None:
+            time.sleep(delay_sec)
+            try:
+                self.run_basket_recommendations(force_refresh=False)
+            except Exception as exc:
+                logger.debug("Background recommendation warm failed: %s", exc)
+
+        t = threading.Thread(target=_worker, name="RecAgentWarmer", daemon=True)
+        t.start()
 
 
 recommendation_agent = RecommendationAgent()
