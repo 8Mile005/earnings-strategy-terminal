@@ -44,10 +44,11 @@ async def lifespan(_: FastAPI):
     init_db()
     main_agent.start_background_loop()
     recommendation_agent.warm_in_background(delay_sec=12.0)
-    test5k_agent.warm_in_background(delay_sec=20.0)
+    test5k_agent.start_background_loop(initial_delay_sec=18.0)
     try:
         yield
     finally:
+        test5k_agent.stop()
         main_agent.stop()
 
 

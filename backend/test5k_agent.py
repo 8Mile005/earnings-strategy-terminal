@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 
-from .agent import main_agent
+from .agent import _market_session_label, main_agent
 from .database import (
     close_test5k_trade,
     get_settings,
@@ -102,7 +102,7 @@ def _size_3to1_position(
     target_tp = take_profit if abs((take_profit - entry) / risk_per_share - 3.0) < 0.05 else exact_tp
 
     target_risk_usd = max(25.0, equity * (risk_pct_per_trade / 100.0))
-    max_cap_usd = min(cash_balance * 0.96, max(1200.0, equity * 0.28))
+    max_cap_usd = min(cash_balance * 0.96, max(950.0, equity * 0.21))
 
     ideal_shares = target_risk_usd / risk_per_share
     cap_shares = max_cap_usd / entry
@@ -142,8 +142,8 @@ def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[fl
 
     try:
         tk = yf.Ticker(sym)
-        # Use 15m intraday bars over last 5 days so trades opened today check only post-entry bars
-        hist_intraday = tk.history(period="5d", interval="15m", auto_adjust=False)
+        # Use 15m intraday bars over last 1 month so multi-day trades check all post-entry bars accurately
+        hist_intraday = tk.history(period="1mo", interval="15m", auto_adjust=False)
         bars: List[Dict[str, Any]] = []
         latest_close: Optional[float] = None
 
@@ -194,8 +194,12 @@ class Test5KAgent:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
         self._is_running: bool = False
         self.state: str = "READY"
+        self.cycle_count: int = 0
+        self.next_cycle_at: Optional[str] = None
         self.last_action_summary: Optional[str] = None
         self.last_error: Optional[str] = None
 
@@ -576,9 +580,12 @@ class Test5KAgent:
             "agent": {
                 "name": "Test5KAgent",
                 "state": self.state,
+                "autonomous": True,
                 "rr_ratio": "3:1",
                 "auto_enabled": bool(acc.get("auto_enabled", 1)),
+                "cycle_count": self.cycle_count,
                 "last_cycle_at": acc.get("last_cycle_at"),
+                "next_cycle_at": self.next_cycle_at,
                 "last_action_summary": self.last_action_summary,
                 "last_error": self.last_error,
             },
@@ -609,32 +616,49 @@ class Test5KAgent:
             "trades": trades,
         }
 
-    def warm_in_background(self, delay_sec: float = 10.0) -> None:
-        """Auto-sync open trades or deploy initial $5K test batch after RecommendationAgent warms."""
-        def _worker() -> None:
-            time.sleep(delay_sec)
+    def start_background_loop(self, initial_delay_sec: float = 15.0) -> None:
+        """Start continuous autonomous real-market 3:1 trading & monitoring daemon."""
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+
+        def _loop() -> None:
+            if self._stop_event.wait(initial_delay_sec):
+                return
+            # Wait cleanly until boot scans settle so Render 512MB RAM stays low
             waited = 0.0
-            while waited < 180.0 and (
+            while waited < 180.0 and not self._stop_event.is_set() and (
                 main_agent.state in ("INITIALIZING", "SCANNING", "UPDATING_OUTCOMES")
                 or recommendation_agent.state in ("IDLE", "SCANNING")
             ):
-                time.sleep(3.0)
-                waited += 3.0
-            try:
-                acc = get_test5k_account()
-                if not acc.get("auto_enabled", 1):
+                if self._stop_event.wait(3.0):
                     return
-                trades = list_test5k_trades(limit=20)
-                # Sync existing open trades OR auto-deploy starter 3:1 demo trades if fresh $5K wallet
-                if trades:
-                    self.sync_open_positions()
-                else:
-                    self.run_demo_cycle(sync_first=False)
-            except Exception as exc:
-                logger.debug("Test5K background warm failed: %s", exc)
+                waited += 3.0
 
-        t = threading.Thread(target=_worker, name="Test5KAgentWarmer", daemon=True)
-        t.start()
+            while not self._stop_event.is_set():
+                try:
+                    acc = get_test5k_account()
+                    if acc.get("auto_enabled", 1):
+                        self.run_demo_cycle(sync_first=True)
+                    else:
+                        self.sync_open_positions()
+                    self.cycle_count += 1
+                except Exception as exc:
+                    logger.warning("Test5K autonomous loop error: %s", exc)
+                    self.state = "ERROR"
+                    self.last_error = str(exc)
+
+                session = _market_session_label()
+                interval_sec = 300 if session in ("PRE-MARKET", "MARKET OPEN", "AFTER-HOURS") else 1800
+                self.next_cycle_at = (datetime.now(NY_TZ) + timedelta(seconds=interval_sec)).strftime("%H:%M EST")
+                if self._stop_event.wait(interval_sec):
+                    return
+
+        self._thread = threading.Thread(target=_loop, name="Test5KAgentLoop", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
 
 
 test5k_agent = Test5KAgent()

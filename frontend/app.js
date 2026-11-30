@@ -2191,8 +2191,9 @@ function renderTest5kDashboard(payload) {
   const trades = payload.trades || [];
 
   // Header & Sidebar badges
+  const nextChk = ag.next_cycle_at ? ` · Next auto-check ${ag.next_cycle_at}` : " · Checks every 5m";
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 5K Agent (${ag.state || "READY"}) · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Last cycle: ${ag.last_cycle_at || "Ready"}`;
+    `Test 5K Autonomous Agent (${ag.state || "READY"}) · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Cycle #${ag.cycle_count || 0}${nextChk}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
@@ -2574,6 +2575,13 @@ document.getElementById("t5kFilterStrategy").addEventListener("change", (e) => {
 bindPillGroup("t5kStatusPills", "t5kstatus", "test5kFilterStatus", () => {
   if (state.test5kData) renderTest5kDashboard(state.test5kData);
 });
+
+// Live auto-refresh every 30s while viewing Test 5K Demo so autonomous trades appear live
+setInterval(() => {
+  if (state.activeTab === "test5k" && document.visibilityState === "visible") {
+    loadTest5kDashboard(false);
+  }
+}, 30000);
 
 // Boot
 (async function init() {
