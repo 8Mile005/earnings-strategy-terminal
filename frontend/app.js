@@ -2170,12 +2170,13 @@ function t5kBuildSplineSvg(values, strokeColor, fillColor, dotBorder, highlightL
   const areaD = `${d} L ${coords[coords.length - 1][0].toFixed(1)} ${h} L ${coords[0][0].toFixed(1)} ${h} Z`;
   const midIdx = Math.max(0, Math.min(coords.length - 1, Math.floor(coords.length * 0.65)));
   const [hx, hy] = coords[midIdx];
+  const pillTextCol = dotBorder === "#ffffff" ? "#6842ff" : "#ffffff";
   return `
     <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" style="overflow:visible;">
       <path d="${areaD}" fill="${fillColor}" />
       <path d="${d}" fill="none" stroke="${strokeColor}" stroke-width="2.6" stroke-linecap="round" />
       <circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="4.5" fill="#ffffff" stroke="${dotBorder}" stroke-width="2.5" />
-      ${highlightLabel ? `<rect x="${(hx - 24).toFixed(1)}" y="${Math.max(0, hy - 26).toFixed(1)}" width="48" height="17" rx="5" fill="${dotBorder}" /><text x="${hx.toFixed(1)}" y="${Math.max(11, hy - 14).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">${highlightLabel}</text>` : ""}
+      ${highlightLabel ? `<rect x="${(hx - 24).toFixed(1)}" y="${Math.max(0, hy - 26).toFixed(1)}" width="48" height="17" rx="5" fill="${dotBorder}" /><text x="${hx.toFixed(1)}" y="${Math.max(11, hy - 14).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="${pillTextCol}">${highlightLabel}</text>` : ""}
     </svg>
   `;
 }
