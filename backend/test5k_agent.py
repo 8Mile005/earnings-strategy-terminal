@@ -277,7 +277,7 @@ class Test5KAgent:
     ) -> Dict[str, Any]:
         """Open a single real-market 3:1 demo trade in the $5K account."""
         sym = symbol.strip().upper()
-        open_trades = list_test5k_trades(status="OPEN", limit=50)
+        open_trades = list_test5k_trades(status="OPEN", trader_role="AGENT", limit=50)
         if any(t["ticker"] == sym for t in open_trades):
             raise ValueError(f"{sym} already has an OPEN position in Test 5K.")
 
@@ -406,7 +406,7 @@ class Test5KAgent:
         try:
             sync_res = self.sync_open_positions() if sync_first else {"checked": 0, "updated": 0, "tp_hits": 0, "sl_hits": 0}
             acc = get_test5k_account()
-            open_trades = list_test5k_trades(status="OPEN", limit=100)
+            open_trades = list_test5k_trades(status="OPEN", trader_role="AGENT", limit=100)
             max_pos = int(acc.get("max_positions") or 5)
             cash = float(acc.get("cash_balance") or 0.0)
             opened_new: List[Dict[str, Any]] = []
@@ -557,16 +557,209 @@ class Test5KAgent:
         )
         return rows
 
-    def get_dashboard_payload(self) -> Dict[str, Any]:
-        """Build complete account KPIs, strategy analytics, equity curve, and trade ledger."""
-        acc = get_test5k_account()
-        trades = list_test5k_trades(limit=500)
+    def _enrich_t1_fields(self, trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         today_d = ny_today()
         for t in trades:
             opened_d, earliest_d, can_sell = _t1_eligibility(t["opened_at"], current_ny_date=today_d)
             t["opened_ny_date"] = opened_d.strftime("%Y-%m-%d")
             t["earliest_exit_date"] = earliest_d.strftime("%Y-%m-%d")
             t["can_sell_now"] = can_sell
+            t["trader_role"] = (t.get("trader_role") or "AGENT").upper()
+        return trades
+
+    def add_user_journal_trade(
+        self,
+        symbol: str,
+        strategy_name: str,
+        entry_price: float,
+        stop_loss: float,
+        take_profit: Optional[float] = None,
+        shares: float = 1.0,
+        status: str = "OPEN",
+        exit_price: Optional[float] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Log a personal user trade (OPEN or CLOSED) into the Joint Journal (does not use Agent $5K cash)."""
+        sym = symbol.strip().upper()
+        if not sym:
+            raise ValueError("Ticker symbol is required.")
+        entry = round(float(entry_price), 2)
+        sl = round(float(stop_loss), 2)
+        if entry <= 0 or sl <= 0 or sl >= entry:
+            raise ValueError("Entry price must be greater than Stop Loss (> $0).")
+        sh = round(float(shares), 4)
+        if sh <= 0:
+            raise ValueError("Shares must be greater than 0.")
+
+        risk_ps = round(entry - sl, 4)
+        tp = round(float(take_profit), 2) if (take_profit and float(take_profit) > entry) else round(entry + 3.0 * risk_ps, 2)
+        rr = round((tp - entry) / max(0.01, risk_ps), 2)
+        alloc = round(entry * sh, 2)
+        risk_amt = round(risk_ps * sh, 2)
+        tp_amt = round((tp - entry) * sh, 2)
+
+        final_status = status.strip().upper()
+        ex_px = round(float(exit_price), 2) if exit_price is not None and float(exit_price) > 0 else None
+        if final_status == "CLOSED":
+            if ex_px is None:
+                raise ValueError("Exit price is required when logging a CLOSED trade.")
+            if ex_px >= tp:
+                final_status = "CLOSED_TP"
+            elif ex_px <= sl:
+                final_status = "CLOSED_SL"
+            else:
+                final_status = "CLOSED_MANUAL"
+        else:
+            final_status = "OPEN"
+
+        trade = insert_test5k_trade(
+            {
+                "ticker": sym,
+                "company_name": sym,
+                "strategy_name": (strategy_name or "Custom Strategy").strip(),
+                "strategy_detail": "Manual Joint Journal Entry",
+                "action_signal": "USER",
+                "composite_score": None,
+                "entry_price": entry,
+                "stop_loss": sl,
+                "take_profit": tp,
+                "shares": sh,
+                "allocated_capital": alloc,
+                "risk_amount": risk_amt,
+                "target_profit_amount": tp_amt,
+                "rr_ratio": rr,
+                "current_price": ex_px if final_status != "OPEN" else entry,
+                "status": final_status,
+                "exit_price": ex_px,
+                "exit_reason": f"User logged trade ({notes})" if notes else "User manual journal entry",
+                "trader_role": "USER",
+                "notes": (notes or "").strip() or None,
+            }
+        )
+        return self._enrich_t1_fields([trade])[0]
+
+    def _summarize_cohort(self, cohort_trades: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Build summary KPIs + cumulative P&L / R-multiple chart series for one trader cohort."""
+        open_items = [t for t in cohort_trades if t["status"] == "OPEN"]
+        closed_items = [t for t in cohort_trades if t["status"] != "OPEN"]
+        realized = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed_items), 2)
+        unrealized = round(sum(float(t.get("unrealized_pnl") or 0.0) for t in open_items), 2)
+        total_pnl = round(realized + unrealized, 2)
+        allocated_open = round(sum(float(t.get("allocated_capital") or 0.0) for t in open_items), 2)
+        total_capital_used = round(sum(float(t.get("allocated_capital") or 0.0) for t in cohort_trades), 2)
+
+        settled_wins = sum(1 for t in closed_items if (t.get("realized_pnl") or 0.0) > 0)
+        settled_losses = sum(1 for t in closed_items if (t.get("realized_pnl") or 0.0) <= 0)
+        win_rate = round((settled_wins / len(closed_items)) * 100.0, 1) if closed_items else None
+
+        r_vals = []
+        for t in cohort_trades:
+            if t["status"] != "OPEN" and t.get("r_multiple") is not None:
+                r_vals.append(float(t["r_multiple"]))
+            elif t["status"] == "OPEN":
+                risk_ps = max(0.01, float(t["entry_price"]) - float(t["stop_loss"]))
+                cur_p = float(t.get("current_price") or t["entry_price"])
+                r_vals.append(round((cur_p - float(t["entry_price"])) / risk_ps, 2))
+        avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0
+
+        # Chronological per-trade series for charts (Start -> Trade 1 -> Trade 2 ...)
+        ordered = sorted(cohort_trades, key=lambda x: x["id"])
+        series: List[Dict[str, Any]] = [
+            {
+                "seq": 0,
+                "label": "Start",
+                "ticker": "Start",
+                "strategy_name": "",
+                "status": "BASE",
+                "trade_pnl": 0.0,
+                "cum_pnl": 0.0,
+                "r_val": 0.0,
+                "r_cum": 0.0,
+            }
+        ]
+        cum_pnl = 0.0
+        r_cum = 0.0
+        for idx, t in enumerate(ordered, start=1):
+            is_open = t["status"] == "OPEN"
+            pnl_val = round(float(t.get("unrealized_pnl") or 0.0) if is_open else float(t.get("realized_pnl") or 0.0), 2)
+            risk_ps = max(0.01, float(t["entry_price"]) - float(t["stop_loss"]))
+            cur_p = float(t.get("current_price") or t["entry_price"])
+            r_val = float(t["r_multiple"]) if (not is_open and t.get("r_multiple") is not None) else round((cur_p - float(t["entry_price"])) / risk_ps, 2)
+            cum_pnl = round(cum_pnl + pnl_val, 2)
+            r_cum = round(r_cum + r_val, 2)
+            series.append(
+                {
+                    "seq": idx,
+                    "label": t["ticker"],
+                    "ticker": t["ticker"],
+                    "strategy_name": t["strategy_name"],
+                    "status": t["status"],
+                    "trade_pnl": pnl_val,
+                    "cum_pnl": cum_pnl,
+                    "r_val": round(r_val, 2),
+                    "r_cum": r_cum,
+                }
+            )
+
+        best_strat = None
+        if cohort_trades:
+            by_s: Dict[str, float] = {}
+            for t in cohort_trades:
+                pnl_v = float(t.get("unrealized_pnl") or 0.0) if t["status"] == "OPEN" else float(t.get("realized_pnl") or 0.0)
+                by_s[t["strategy_name"]] = by_s.get(t["strategy_name"], 0.0) + pnl_v
+            best_strat = max(by_s.items(), key=lambda kv: kv[1])[0]
+
+        return {
+            "trades_count": len(cohort_trades),
+            "open_count": len(open_items),
+            "closed_count": len(closed_items),
+            "wins": settled_wins,
+            "losses": settled_losses,
+            "win_rate_pct": win_rate,
+            "realized_pnl": realized,
+            "unrealized_pnl": unrealized,
+            "total_pnl": total_pnl,
+            "allocated_open": allocated_open,
+            "total_capital_used": total_capital_used,
+            "return_pct": round((total_pnl / max(1.0, total_capital_used)) * 100.0, 2) if cohort_trades else 0.0,
+            "avg_r": avg_r,
+            "total_r": round(r_cum, 2),
+            "best_strategy": best_strat,
+            "series": series,
+        }
+
+    def get_joint_journal_payload(self) -> Dict[str, Any]:
+        """Return full side-by-side User vs Test 5K Agent analytics, chart series, and merged ledger."""
+        all_trades = self._enrich_t1_fields(list_test5k_trades(limit=500))
+        agent_trades = [t for t in all_trades if t["trader_role"] == "AGENT"]
+        user_trades = [t for t in all_trades if t["trader_role"] == "USER"]
+
+        user_stats = self._summarize_cohort(user_trades)
+        agent_stats = self._summarize_cohort(agent_trades)
+        acc = get_test5k_account()
+
+        u_pnl = user_stats["total_pnl"]
+        a_pnl = agent_stats["total_pnl"]
+        if abs(u_pnl - a_pnl) < 0.01:
+            leader = "TIED"
+        elif u_pnl > a_pnl:
+            leader = "YOU"
+        else:
+            leader = "AGENT"
+
+        return {
+            "leader": leader,
+            "pnl_diff": round(u_pnl - a_pnl, 2),
+            "agent_starting_balance": float(acc.get("starting_balance") or 5000.0),
+            "user": user_stats,
+            "agent": agent_stats,
+            "trades": all_trades,
+        }
+
+    def get_dashboard_payload(self) -> Dict[str, Any]:
+        """Build complete Test 5K Agent account KPIs, strategy analytics, equity curve, and agent ledger."""
+        acc = get_test5k_account()
+        trades = self._enrich_t1_fields(list_test5k_trades(trader_role="AGENT", limit=500))
         open_trades = [t for t in trades if t["status"] == "OPEN"]
         closed_trades = [t for t in trades if t["status"] != "OPEN"]
 

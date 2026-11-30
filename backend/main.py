@@ -22,6 +22,7 @@ from .test5k_agent import test5k_agent
 from .database import (
     compute_analytics,
     db_backend_label,
+    delete_user_journal_trade,
     get_scan_runs,
     get_settings,
     init_db,
@@ -372,7 +373,63 @@ def api_close_test5k_trade(trade_id: int) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
     if not updated:
         raise HTTPException(status_code=404, detail="Trade not found")
-    return {"trade": updated, "dashboard": test5k_agent.get_dashboard_payload()}
+    return {
+        "trade": updated,
+        "dashboard": test5k_agent.get_dashboard_payload(),
+        "journal": test5k_agent.get_joint_journal_payload(),
+    }
+
+
+class JointJournalTradeRequest(BaseModel):
+    symbol: str
+    strategy_name: str = "Pre-Earnings Strategy"
+    entry_price: float
+    stop_loss: float
+    take_profit: Optional[float] = None
+    shares: float = 1.0
+    status: str = "OPEN"
+    exit_price: Optional[float] = None
+    notes: Optional[str] = None
+
+
+@app.get("/api/joint-journal")
+def api_get_joint_journal() -> Dict[str, Any]:
+    return test5k_agent.get_joint_journal_payload()
+
+
+@app.post("/api/joint-journal/sync")
+def api_sync_joint_journal() -> Dict[str, Any]:
+    test5k_agent.sync_open_positions()
+    return test5k_agent.get_joint_journal_payload()
+
+
+@app.post("/api/joint-journal/trades")
+def api_add_joint_journal_trade(req: JointJournalTradeRequest) -> Dict[str, Any]:
+    try:
+        created = test5k_agent.add_user_journal_trade(
+            symbol=req.symbol,
+            strategy_name=req.strategy_name,
+            entry_price=req.entry_price,
+            stop_loss=req.stop_loss,
+            take_profit=req.take_profit,
+            shares=req.shares,
+            status=req.status,
+            exit_price=req.exit_price,
+            notes=req.notes,
+        )
+        return {"trade": created, "journal": test5k_agent.get_joint_journal_payload()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/joint-journal/trades/{trade_id}")
+def api_delete_joint_journal_trade(trade_id: int) -> Dict[str, Any]:
+    deleted = delete_user_journal_trade(trade_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="User journal trade not found")
+    return {"deleted": True, "journal": test5k_agent.get_joint_journal_payload()}
 
 
 @app.patch("/api/test5k/settings")
@@ -396,22 +453,22 @@ def api_export_test5k_csv() -> StreamingResponse:
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
-        "ID", "Ticker", "Company", "Strategy Name", "Strategy Detail", "Signal",
+        "ID", "Trader", "Ticker", "Company", "Strategy Name", "Strategy Detail", "Signal",
         "Composite Score", "Entry Price", "Stop Loss (-1R)", "Take Profit (+3R)",
         "Shares", "Allocated ($)", "Risk 1R ($)", "Target 3R ($)", "R:R",
         "Current/Exit Price", "Status", "Realized/Unrealized P&L ($)",
-        "Return (%)", "R-Multiple", "Opened At", "Closed At", "Exit Reason",
+        "Return (%)", "R-Multiple", "Notes", "Opened At", "Closed At", "Exit Reason",
     ])
     for t in list_test5k_trades(limit=5000):
         pnl = t.get("realized_pnl") if t.get("status") != "OPEN" else t.get("unrealized_pnl")
         px = t.get("exit_price") if t.get("status") != "OPEN" else t.get("current_price")
         writer.writerow([
-            t.get("id"), t.get("ticker"), t.get("company_name"), t.get("strategy_name"),
+            t.get("id"), t.get("trader_role") or "AGENT", t.get("ticker"), t.get("company_name"), t.get("strategy_name"),
             t.get("strategy_detail"), t.get("action_signal"), t.get("composite_score"),
             t.get("entry_price"), t.get("stop_loss"), t.get("take_profit"),
             t.get("shares"), t.get("allocated_capital"), t.get("risk_amount"),
             t.get("target_profit_amount"), t.get("rr_ratio"), px, t.get("status"),
-            pnl, t.get("return_pct"), t.get("r_multiple"),
+            pnl, t.get("return_pct"), t.get("r_multiple"), t.get("notes"),
             t.get("opened_at"), t.get("closed_at"), t.get("exit_reason"),
         ])
     output.seek(0)

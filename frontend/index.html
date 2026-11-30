@@ -94,6 +94,12 @@
           <span class="side-pill" id="navTest5kBadge">$5K</span>
         </button>
 
+        <button class="side-link" data-tab="journal">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="8" x2="16" y2="8"/><line x1="9" y1="12" x2="14" y2="12"/></svg>
+          <span>Joint Journal</span>
+          <span class="side-pill" id="navJournalBadge">2 Charts</span>
+        </button>
+
         <button class="side-link" data-tab="agent">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           <span>Main Agent</span>
@@ -1141,6 +1147,170 @@
                 </thead>
                 <tbody id="t5kTradesBody">
                   <tr><td colspan="14" class="empty-state">Initializing Test 5K Demo Portfolio...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: JOINT TRADING JOURNAL (MY TRADES VS AGENT TRADES + 2 COMPARISON CHARTS) -->
+        <section class="tab-panel" id="tab-journal">
+          <div class="page-head">
+            <div>
+              <h1>Joint Trading Journal — Your Trades vs Test 5K Agent</h1>
+              <p class="muted">Log your personal trades alongside the autonomous Test 5K Agent and compare both equity &amp; outcome charts side-by-side.</p>
+            </div>
+            <div class="page-controls">
+              <div class="pill-group" id="journalMetricPills">
+                <button class="pill active" data-jmetric="pnl">P&amp;L ($)</button>
+                <button class="pill" data-jmetric="r">R-Multiple</button>
+              </div>
+              <a class="ctrl-btn" href="/api/test5k/export/csv" target="_blank">Export Joint CSV</a>
+              <button class="ctrl-btn-primary" id="btnJournalSync">Sync Live Market</button>
+            </div>
+          </div>
+
+          <div class="kpi-row" id="journalKpiRow"></div>
+
+          <!-- 2 Side-by-Side Comparison Charts (Chart 1 = User, Chart 2 = Agent) -->
+          <div class="journal-charts-grid">
+            <div class="card journal-chart-card user-card">
+              <div class="journal-chart-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                    <span class="badge badge-trader-you">YOU · PERSONAL</span>
+                    <span class="muted mono" id="jUserChartStat" style="font-size:11.5px;">0 trades</span>
+                  </div>
+                  <h3>Chart 1 — My Trades Performance &amp; Outcomes</h3>
+                </div>
+                <div class="mono" style="text-align:right;">
+                  <strong id="jUserChartTotal" style="font-size:18px;">+$0.00</strong>
+                  <div class="muted" id="jUserChartSub" style="font-size:11px;">Cumulative curve + per-trade bars</div>
+                </div>
+              </div>
+              <div id="journalUserChart" class="journal-svg-box"></div>
+            </div>
+
+            <div class="card journal-chart-card agent-card">
+              <div class="journal-chart-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                    <span class="badge badge-trader-agent">AGENT · TEST 5K</span>
+                    <span class="muted mono" id="jAgentChartStat" style="font-size:11.5px;">0 trades</span>
+                  </div>
+                  <h3>Chart 2 — Agent Trades Performance &amp; Outcomes</h3>
+                </div>
+                <div class="mono" style="text-align:right;">
+                  <strong id="jAgentChartTotal" style="font-size:18px;">+$0.00</strong>
+                  <div class="muted" id="jAgentChartSub" style="font-size:11px;">Cumulative curve + per-trade bars</div>
+                </div>
+              </div>
+              <div id="journalAgentChart" class="journal-svg-box"></div>
+            </div>
+          </div>
+
+          <!-- Add Personal Trade to Joint Journal -->
+          <div class="card" style="padding:16px 18px;margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <div>
+                <h3 style="font-size:14.5px;color:#fff;">Add My Trade to Joint Journal</h3>
+                <p class="muted" style="font-size:11.5px;">Auto-calculates 3:1 Take Profit from Entry &amp; SL, or pull live levels straight from Recommendation Agent.</p>
+              </div>
+              <button class="ctrl-btn" id="btnJournalAutoFill" style="font-size:12px;">Auto-Fill Live 3:1 Levels</button>
+            </div>
+            <div class="journal-form-grid">
+              <label>
+                <span>Ticker</span>
+                <input id="jAddSym" class="ctrl-input mono" value="AAPL" placeholder="AAPL" style="text-transform:uppercase;" />
+              </label>
+              <label>
+                <span>Strategy Name</span>
+                <select id="jAddStrategy" class="ctrl-select" style="width:100%;">
+                  <option value="Pre-Earnings Strategy">Pre-Earnings Strategy</option>
+                  <option value="Bullish Ideas Lab">Bullish Ideas Lab</option>
+                  <option value="ACF 10-K Valuation">ACF 10-K Valuation</option>
+                  <option value="Multi-Strategy Consensus">Multi-Strategy Consensus</option>
+                  <option value="My Discretionary Setup">My Discretionary Setup</option>
+                </select>
+              </label>
+              <label>
+                <span>Trade Status</span>
+                <select id="jAddStatus" class="ctrl-select" style="width:100%;">
+                  <option value="OPEN" selected>OPEN (Track Live)</option>
+                  <option value="CLOSED">CLOSED (Log Exit)</option>
+                </select>
+              </label>
+              <label>
+                <span>Entry Price ($)</span>
+                <input id="jAddEntry" type="number" step="0.01" class="ctrl-input mono" placeholder="e.g. 220.00" />
+              </label>
+              <label>
+                <span>SL / Stop (-1R $)</span>
+                <input id="jAddSl" type="number" step="0.01" class="ctrl-input mono" placeholder="e.g. 210.00" />
+              </label>
+              <label>
+                <span>TP (+3R Auto $)</span>
+                <input id="jAddTp" type="number" step="0.01" class="ctrl-input mono" placeholder="Auto 3:1 TP" />
+              </label>
+              <label>
+                <span>Shares</span>
+                <input id="jAddShares" type="number" step="0.01" value="5" class="ctrl-input mono" />
+              </label>
+              <label id="jAddExitWrap" style="opacity:0.55;">
+                <span>Exit Price ($ if Closed)</span>
+                <input id="jAddExit" type="number" step="0.01" class="ctrl-input mono" placeholder="Exit $" disabled />
+              </label>
+              <label style="grid-column:span 2;">
+                <span>Notes / Setup Reason</span>
+                <input id="jAddNotes" type="text" class="ctrl-input" placeholder="e.g. Breakout above EMA20 on volume, 3:1 target" />
+              </label>
+              <div style="display:flex;align-items:flex-end;">
+                <button class="ctrl-btn-primary" id="btnJournalAddTrade" style="width:100%;height:36px;">+ Add Trade to Journal</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unified Joint Journal Table -->
+          <div class="card table-section">
+            <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h3>Joint Trade Log (Your Trades + Test 5K Agent Trades)</h3>
+                <p class="muted" style="font-size:12px;">Every trade recorded in PostgreSQL with trader attribution, strategy label, SL/TP 3:1 levels, and live outcome.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div class="pill-group" id="journalRolePills">
+                  <button class="pill active" data-jrole="ALL">All Trades</button>
+                  <button class="pill" data-jrole="USER">My Trades (YOU)</button>
+                  <button class="pill" data-jrole="AGENT">Agent (Test 5K)</button>
+                </div>
+                <select id="journalFilterStatus" class="ctrl-select">
+                  <option value="ALL">All Statuses</option>
+                  <option value="OPEN">Open Only</option>
+                  <option value="CLOSED">Closed Only</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Trader</th>
+                    <th>Ticker</th>
+                    <th>Strategy</th>
+                    <th>Status</th>
+                    <th class="num">Entry</th>
+                    <th class="num">Live / Exit</th>
+                    <th class="num">SL (-1R)</th>
+                    <th class="num">TP (+3R)</th>
+                    <th class="num">Shares</th>
+                    <th class="num">P&amp;L ($)</th>
+                    <th class="num">R / %</th>
+                    <th>Notes</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="journalTradesBody">
+                  <tr><td colspan="13" class="empty-state">Loading Joint Journal...</td></tr>
                 </tbody>
               </table>
             </div>

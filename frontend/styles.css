@@ -1243,9 +1243,30 @@ body {
 .t5k-delta-neg { display: inline-flex; align-items: center; gap: 4px; background: #ffe4e6; color: #be123c; padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
 .t5k-delta-white { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.22); color: #ffffff; padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
 
+/* Joint Trading Journal (User vs Agent 2 Charts & Form) */
+.journal-charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.journal-chart-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; border-top: 2px solid var(--border); }
+.journal-chart-card.user-card { border-top-color: #8b5cf6; }
+.journal-chart-card.agent-card { border-top-color: var(--emerald); }
+.journal-chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.journal-chart-head h3 { font-size: 14.5px; color: #fff; }
+.journal-svg-box { width: 100%; min-height: 210px; background: rgba(6, 10, 18, 0.55); border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
+
+.journal-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.journal-form-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--text-muted); }
+.journal-form-grid input, .journal-form-grid select { width: 100%; }
+
+.badge-trader-you { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.42); font-weight: 700; }
+.badge-trader-agent { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.36); font-weight: 700; }
+
 @media (max-width: 1160px) {
   .kpi-row { grid-template-columns: repeat(2, 1fr); }
-  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid, .t5k-bento-top, .t5k-bento-bottom { grid-template-columns: 1fr; }
+  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid, .t5k-bento-top, .t5k-bento-bottom, .journal-charts-grid { grid-template-columns: 1fr; }
+  .journal-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 780px) {
   .sidebar { display: none; }

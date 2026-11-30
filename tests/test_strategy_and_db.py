@@ -268,6 +268,33 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         except ValueError as err:
             blocked = "T+1 Rule" in str(err)
         assert blocked is True
+
+        # Joint Journal: user trade must not drain Test5KAgent cash & produces separate chart series
+        cash_before = db.get_test5k_account()["cash_balance"]
+        u_trade = agent.add_user_journal_trade(
+            symbol="MSFT",
+            strategy_name="Bullish Ideas Lab",
+            entry_price=400.0,
+            stop_loss=380.0,
+            take_profit=None,  # Auto 3:1 -> 460.0
+            shares=2.0,
+            status="CLOSED",
+            exit_price=460.0,
+            notes="3:1 user trade test",
+        )
+        assert u_trade["trader_role"] == "USER"
+        assert u_trade["take_profit"] == 460.0
+        assert u_trade["r_multiple"] == 3.0
+        assert db.get_test5k_account()["cash_balance"] == cash_before
+
+        jj = agent.get_joint_journal_payload()
+        assert jj["user"]["trades_count"] == 1
+        assert jj["user"]["realized_pnl"] == 120.0
+        assert len(jj["user"]["series"]) == 2
+        assert jj["agent"]["trades_count"] == 2
+        assert len(jj["agent"]["series"]) == 3
+        assert db.delete_user_journal_trade(t2["id"]) is False  # Agent trade protected
+        assert db.delete_user_journal_trade(u_trade["id"]) is True
     finally:
         db.DB_PATH = orig_db
         db.DATA_DIR = orig_dir

@@ -240,15 +240,29 @@ def init_db() -> None:
                 return_pct {float_t},
                 r_multiple {float_t},
                 exit_reason TEXT,
+                trader_role TEXT NOT NULL DEFAULT 'AGENT',
+                notes TEXT,
                 opened_at TEXT NOT NULL,
                 closed_at TEXT,
                 last_checked_at TEXT
             )
             """,
         )
+        # Safe online migration for existing PostgreSQL / SQLite deployments
+        if is_postgres():
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS trader_role TEXT NOT NULL DEFAULT 'AGENT'")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS notes TEXT")
+        else:
+            cols = {r["name"] for r in _exec(conn, "PRAGMA table_info(test5k_trades)").fetchall()}
+            if "trader_role" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN trader_role TEXT NOT NULL DEFAULT 'AGENT'")
+            if "notes" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN notes TEXT")
+
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_status ON test5k_trades(status)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_strategy ON test5k_trades(strategy_name)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_ticker ON test5k_trades(ticker)")
+        _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_role ON test5k_trades(trader_role)")
 
         existing_t5k = _exec(conn, "SELECT id FROM test5k_account WHERE id = 1").fetchone()
         if not existing_t5k:
@@ -661,7 +675,7 @@ def reset_test5k_account(starting_balance: float = 5000.0) -> Dict[str, Any]:
     now_iso = utc_now_iso()
     bal = round(float(starting_balance), 2)
     with get_conn() as conn:
-        _exec(conn, "DELETE FROM test5k_trades")
+        _exec(conn, "DELETE FROM test5k_trades WHERE COALESCE(trader_role, 'AGENT') = 'AGENT'")
         _exec(
             conn,
             """
@@ -679,20 +693,42 @@ def reset_test5k_account(starting_balance: float = 5000.0) -> Dict[str, Any]:
 
 
 def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
-    """Open a demo trade and atomically deduct allocated_capital from cash_balance."""
+    """Insert an AGENT or USER trade; deduct cash_balance only for AGENT demo wallet."""
     now_iso = utc_now_iso()
-    alloc = round(float(trade["allocated_capital"]), 2)
+    role = (trade.get("trader_role") or "AGENT").upper()
+    init_status = trade.get("status") or "OPEN"
+    entry = round(float(trade["entry_price"]), 2)
+    sl = round(float(trade["stop_loss"]), 2)
+    tp = round(float(trade["take_profit"]), 2)
+    shares = round(float(trade["shares"]), 4)
+    alloc = round(float(trade.get("allocated_capital") or (shares * entry)), 2)
+
+    exit_px = round(float(trade["exit_price"]), 2) if (init_status != "OPEN" and trade.get("exit_price") is not None) else None
+    realized = None
+    ret_pct = None
+    r_mult = None
+    closed_at = None
+    cur_px = round(float(trade.get("current_price") or entry), 2)
+    if init_status != "OPEN" and exit_px is not None:
+        realized = round((exit_px - entry) * shares, 2)
+        ret_pct = round(((exit_px - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+        risk_ps = max(0.01, entry - sl)
+        r_mult = round((exit_px - entry) / risk_ps, 2)
+        closed_at = trade.get("closed_at") or now_iso
+        cur_px = exit_px
+
     with get_conn() as conn:
-        acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
-        cash = float(acc["cash_balance"]) if acc else 5000.0
-        if alloc > cash + 0.05:
-            raise ValueError(f"Insufficient cash balance (${cash:.2f}) for allocation (${alloc:.2f}).")
-        new_cash = round(max(0.0, cash - alloc), 2)
-        _exec(
-            conn,
-            "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
-            (new_cash, now_iso),
-        )
+        if role == "AGENT":
+            acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
+            cash = float(acc["cash_balance"]) if acc else 5000.0
+            if alloc > cash + 0.05:
+                raise ValueError(f"Insufficient cash balance (${cash:.2f}) for allocation (${alloc:.2f}).")
+            new_cash = round(max(0.0, cash - alloc), 2)
+            _exec(
+                conn,
+                "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
+                (new_cash, now_iso),
+            )
         cur = _exec(
             conn,
             """
@@ -700,8 +736,9 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 ticker, company_name, strategy_name, strategy_detail, action_signal, composite_score,
                 entry_price, stop_loss, take_profit, shares, allocated_capital,
                 risk_amount, target_profit_amount, rr_ratio, current_price, unrealized_pnl,
-                status, opened_at, last_checked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+                status, exit_price, realized_pnl, return_pct, r_multiple, exit_reason,
+                trader_role, notes, opened_at, closed_at, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """,
             (
@@ -711,17 +748,26 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 trade.get("strategy_detail"),
                 trade.get("action_signal"),
                 trade.get("composite_score"),
-                round(float(trade["entry_price"]), 2),
-                round(float(trade["stop_loss"]), 2),
-                round(float(trade["take_profit"]), 2),
-                round(float(trade["shares"]), 4),
+                entry,
+                sl,
+                tp,
+                shares,
                 alloc,
                 round(float(trade["risk_amount"]), 2),
                 round(float(trade["target_profit_amount"]), 2),
                 round(float(trade.get("rr_ratio", 3.0)), 2),
-                round(float(trade.get("current_price") or trade["entry_price"]), 2),
+                cur_px,
                 0.0,
+                init_status,
+                exit_px,
+                realized,
+                ret_pct,
+                r_mult,
+                trade.get("exit_reason"),
+                role,
+                trade.get("notes"),
                 trade.get("opened_at") or now_iso,
+                closed_at,
                 now_iso,
             ),
         )
@@ -771,13 +817,15 @@ def close_test5k_trade(
         risk_ps = max(0.01, entry - sl)
         r_mult = round((ex_px - entry) / risk_ps, 2)
 
-        acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
-        cash = float(acc["cash_balance"]) if acc else 0.0
-        _exec(
-            conn,
-            "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
-            (round(cash + proceeds, 2), now_iso),
-        )
+        role = (row.get("trader_role") or "AGENT").upper() if hasattr(row, "get") else (row["trader_role"] or "AGENT").upper()
+        if role == "AGENT":
+            acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
+            cash = float(acc["cash_balance"]) if acc else 0.0
+            _exec(
+                conn,
+                "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
+                (round(cash + proceeds, 2), now_iso),
+            )
         _exec(
             conn,
             """
@@ -793,9 +841,20 @@ def close_test5k_trade(
         return dict(updated)
 
 
+def delete_user_journal_trade(trade_id: int) -> bool:
+    with get_conn() as conn:
+        cur = _exec(
+            conn,
+            "DELETE FROM test5k_trades WHERE id = ? AND COALESCE(trader_role, 'AGENT') = 'USER'",
+            (trade_id,),
+        )
+        return cur.rowcount > 0
+
+
 def list_test5k_trades(
     strategy_name: Optional[str] = None,
     status: Optional[str] = None,
+    trader_role: Optional[str] = None,
     limit: int = 500,
 ) -> List[Dict[str, Any]]:
     clauses: List[str] = []
@@ -806,6 +865,9 @@ def list_test5k_trades(
     if status and status != "ALL":
         clauses.append("status = ?")
         params.append(status)
+    if trader_role and trader_role != "ALL":
+        clauses.append("COALESCE(trader_role, 'AGENT') = ?")
+        params.append(trader_role.upper())
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     params.append(limit)
     with get_conn() as conn:
