@@ -233,6 +233,41 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         assert payload["account"]["equity"] > 5000.0
         assert payload["best_strategy"]["strategy_name"] == "Bullish Ideas Lab"
         assert payload["best_strategy"]["win_rate_pct"] == 100.0
+
+        # T+1 Rule verification: buy today -> cannot sell same day; unlocks next trading day
+        from datetime import date
+        from backend.test5k_agent import _t1_eligibility
+
+        opened_d, earliest_d, same_day_ok = _t1_eligibility("2026-11-27T15:00:00Z", current_ny_date=date(2026, 11, 27))
+        assert opened_d == date(2026, 11, 27)
+        assert earliest_d == date(2026, 11, 30)  # Skips weekend to Monday T+1
+        assert same_day_ok is False
+        _, _, next_day_ok = _t1_eligibility("2026-11-27T15:00:00Z", current_ny_date=date(2026, 11, 30))
+        assert next_day_ok is True
+
+        # Same-day open trade must reject manual close under T+1
+        t2 = db.insert_test5k_trade({
+            "ticker": "NVDA",
+            "company_name": "NVIDIA",
+            "strategy_name": "Pre-Earnings Strategy",
+            "strategy_detail": "PASS",
+            "action_signal": "BUY",
+            "composite_score": 72.0,
+            "entry_price": 150.0,
+            "stop_loss": 140.0,
+            "take_profit": 180.0,
+            "shares": 5.0,
+            "allocated_capital": 750.0,
+            "risk_amount": 50.0,
+            "target_profit_amount": 150.0,
+            "rr_ratio": 3.0,
+        })
+        blocked = False
+        try:
+            agent.close_manual(t2["id"])
+        except ValueError as err:
+            blocked = "T+1 Rule" in str(err)
+        assert blocked is True
     finally:
         db.DB_PATH = orig_db
         db.DATA_DIR = orig_dir

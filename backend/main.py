@@ -366,7 +366,10 @@ def api_execute_test5k(req: Test5KExecuteRequest) -> Dict[str, Any]:
 
 @app.post("/api/test5k/trades/{trade_id}/close")
 def api_close_test5k_trade(trade_id: int) -> Dict[str, Any]:
-    updated = test5k_agent.close_manual(trade_id)
+    try:
+        updated = test5k_agent.close_manual(trade_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not updated:
         raise HTTPException(status_code=404, detail="Trade not found")
     return {"trade": updated, "dashboard": test5k_agent.get_dashboard_payload()}

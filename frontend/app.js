@@ -2193,7 +2193,7 @@ function renderTest5kDashboard(payload) {
   // Header & Sidebar badges
   const nextChk = ag.next_cycle_at ? ` · Next auto-check ${ag.next_cycle_at}` : " · Checks every 5m";
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 5K Autonomous Agent (${ag.state || "READY"}) · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Cycle #${ag.cycle_count || 0}${nextChk}`;
+    `Test 5K Autonomous Agent (${ag.state || "READY"}) · T+1 Rule · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Cycle #${ag.cycle_count || 0}${nextChk}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
@@ -2249,7 +2249,7 @@ function renderTest5kDashboard(payload) {
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} OPEN</span>
-            <span class="t5k-bank-digits" style="color:#475569;">2% RISK</span>
+            <span class="t5k-bank-digits" style="color:#475569;">T+1 · 2% RISK</span>
           </div>
         </div>
       </div>
@@ -2447,7 +2447,13 @@ function renderTest5kDashboard(payload) {
           <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}">${rTxt}</td>
           <td class="mono muted" style="font-size:11px;">${openedShort}</td>
           <td>
-            ${isOpen ? `<button class="ctrl-btn t5k-close-btn" data-t5kid="${t.id}" style="padding:4px 9px;font-size:11px;">Close</button>` : `<span class="muted" style="font-size:11px;">Settled</span>`}
+            ${
+              isOpen
+                ? t.can_sell_now === false
+                  ? `<button class="ctrl-btn" disabled title="T+1 Settlement Rule: Bought today (${t.opened_ny_date || ""}), eligible to sell starting ${t.earliest_exit_date || "next day"}" style="padding:4px 9px;font-size:10.5px;opacity:0.65;cursor:not-allowed;">T+1 (${(t.earliest_exit_date || "").slice(5)})</button>`
+                  : `<button class="ctrl-btn t5k-close-btn" data-t5kid="${t.id}" style="padding:4px 9px;font-size:11px;">Close</button>`
+                : `<span class="muted" style="font-size:11px;">Settled</span>`
+            }
           </td>
         </tr>`;
     })

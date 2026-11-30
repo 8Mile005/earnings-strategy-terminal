@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -32,7 +32,7 @@ from .database import (
     update_test5k_account,
     utc_now_iso,
 )
-from .market_data import NY_TZ
+from .market_data import NY_TZ, is_us_trading_day, ny_today
 from .recommendation_agent import recommendation_agent
 
 logger = logging.getLogger(__name__)
@@ -130,19 +130,36 @@ def _size_3to1_position(
     }
 
 
-def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[float], List[Dict[str, Any]]]:
-    """Fetch real Yahoo market OHLC bars strictly after opened_at plus latest live close."""
-    sym = ticker.strip().upper().replace(".", "-")
+def _next_us_trading_day(d: date) -> date:
+    """Return earliest US trading day strictly after d (enforcing T+1 settlement)."""
+    cur = d + timedelta(days=1)
+    while not is_us_trading_day(cur):
+        cur += timedelta(days=1)
+    return cur
+
+
+def _t1_eligibility(opened_at_iso: str, current_ny_date: Optional[date] = None) -> Tuple[date, date, bool]:
+    """Return (opened_ny_date, earliest_exit_date, can_sell_now) under strict T+1 holding rule."""
     try:
         opened_dt = datetime.fromisoformat(opened_at_iso.replace("Z", "+00:00"))
         if opened_dt.tzinfo is None:
             opened_dt = opened_dt.replace(tzinfo=timezone.utc)
     except Exception:
-        opened_dt = datetime.now(timezone.utc) - timedelta(days=5)
+        opened_dt = datetime.now(timezone.utc)
+    opened_d = opened_dt.astimezone(NY_TZ).date()
+    earliest_exit = _next_us_trading_day(opened_d)
+    today_d = current_ny_date or ny_today()
+    return opened_d, earliest_exit, (today_d >= earliest_exit)
+
+
+def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[float], List[Dict[str, Any]]]:
+    """Fetch real Yahoo market live price + exit-eligible OHLC bars strictly from T+1 onward."""
+    sym = ticker.strip().upper().replace(".", "-")
+    _opened_d, earliest_exit_d, _can_sell = _t1_eligibility(opened_at_iso)
 
     try:
         tk = yf.Ticker(sym)
-        # Use 15m intraday bars over last 1 month so multi-day trades check all post-entry bars accurately
+        # Use 15m intraday bars over last 1 month so T+1 exit timing checks actual next-day bars accurately
         hist_intraday = tk.history(period="1mo", interval="15m", auto_adjust=False)
         bars: List[Dict[str, Any]] = []
         latest_close: Optional[float] = None
@@ -153,11 +170,13 @@ def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[fl
                 ts = idx.to_pydatetime()
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=NY_TZ)
-                if ts.astimezone(timezone.utc) <= opened_dt + timedelta(seconds=30):
+                ts_ny = ts.astimezone(NY_TZ)
+                # Strict T+1 Rule: never exit on opened date T; only evaluate bars on T+1 or later
+                if ts_ny.date() < earliest_exit_d:
                     continue
                 bars.append(
                     {
-                        "time": ts.astimezone(NY_TZ).strftime("%Y-%m-%d %H:%M EST"),
+                        "time": ts_ny.strftime("%Y-%m-%d %H:%M EST"),
                         "high": float(row["High"]),
                         "low": float(row["Low"]),
                         "close": float(row["Close"]),
@@ -170,10 +189,9 @@ def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[fl
         hist_d = tk.history(period="1mo", interval="1d", auto_adjust=False)
         if hist_d is not None and not hist_d.empty:
             latest_close = round(float(hist_d["Close"].dropna().iloc[-1]), 2)
-            opened_ny_date = opened_dt.astimezone(NY_TZ).date()
             for idx, row in hist_d.iterrows():
                 d_val = idx.date()
-                if d_val <= opened_ny_date:
+                if d_val < earliest_exit_d:
                     continue
                 bars.append(
                     {
@@ -468,18 +486,23 @@ class Test5KAgent:
                 self._is_running = False
 
     def close_manual(self, trade_id: int) -> Optional[Dict[str, Any]]:
-        """Close an open demo position manually at the current live market price."""
+        """Close an open demo position manually at the current live market price (enforces T+1 rule)."""
         trades = list_test5k_trades(limit=500)
         tr = next((t for t in trades if int(t["id"]) == int(trade_id)), None)
         if not tr or tr["status"] != "OPEN":
             return tr
+        opened_d, earliest_d, can_sell = _t1_eligibility(tr["opened_at"])
+        if not can_sell:
+            raise ValueError(
+                f"T+1 Rule: {tr['ticker']} was bought today ({opened_d}). Cannot sell same day — earliest sell date is {earliest_d}."
+            )
         px, _ = _fetch_real_bars_since(tr["ticker"], tr["opened_at"])
         exit_px = px if (px and px > 0) else float(tr.get("current_price") or tr["entry_price"])
         return close_test5k_trade(
             trade_id,
             exit_price=exit_px,
             status="CLOSED_MANUAL",
-            exit_reason=f"Closed manually at live price (${exit_px:.2f})",
+            exit_reason=f"Closed manually at live price (${exit_px:.2f}) under T+1",
         )
 
     def get_strategy_breakdown(self, trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -538,6 +561,12 @@ class Test5KAgent:
         """Build complete account KPIs, strategy analytics, equity curve, and trade ledger."""
         acc = get_test5k_account()
         trades = list_test5k_trades(limit=500)
+        today_d = ny_today()
+        for t in trades:
+            opened_d, earliest_d, can_sell = _t1_eligibility(t["opened_at"], current_ny_date=today_d)
+            t["opened_ny_date"] = opened_d.strftime("%Y-%m-%d")
+            t["earliest_exit_date"] = earliest_d.strftime("%Y-%m-%d")
+            t["can_sell_now"] = can_sell
         open_trades = [t for t in trades if t["status"] == "OPEN"]
         closed_trades = [t for t in trades if t["status"] != "OPEN"]
 
@@ -581,6 +610,7 @@ class Test5KAgent:
                 "name": "Test5KAgent",
                 "state": self.state,
                 "autonomous": True,
+                "hold_rule": "T+1",
                 "rr_ratio": "3:1",
                 "auto_enabled": bool(acc.get("auto_enabled", 1)),
                 "cycle_count": self.cycle_count,
