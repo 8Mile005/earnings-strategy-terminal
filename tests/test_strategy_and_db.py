@@ -182,6 +182,64 @@ def test_recommendation_agent_3to1():
     assert "Supported:" in (plan["fv_alignment"] or "")
 
 
+def test_test5k_agent_and_db(tmp_dir: Path):
+    import os
+    from backend.test5k_agent import _size_3to1_position, Test5KAgent
+
+    orig_db, orig_dir, orig_url = db.DB_PATH, db.DATA_DIR, os.environ.get("DATABASE_URL")
+    try:
+        os.environ.pop("DATABASE_URL", None)
+        db.DATA_DIR = tmp_dir
+        db.DB_PATH = tmp_dir / "test5k.db"
+        db.init_db()
+        acc = db.reset_test5k_account(5000.0)
+        assert acc["cash_balance"] == 5000.0
+
+        sized = _size_3to1_position(
+            entry=100.0,
+            stop_loss=95.0,
+            take_profit=115.0,
+            cash_balance=5000.0,
+            equity=5000.0,
+            risk_pct_per_trade=2.0,
+        )
+        assert sized is not None
+        assert sized["rr_ratio"] == 3.0
+        assert sized["take_profit"] == 115.0
+
+        t1 = db.insert_test5k_trade({
+            "ticker": "AAPL",
+            "company_name": "Apple Inc.",
+            "strategy_name": "Bullish Ideas Lab",
+            "strategy_detail": "Ind: Parabolic SAR Flip",
+            "action_signal": "BUY",
+            "composite_score": 68.0,
+            "entry_price": 100.0,
+            "stop_loss": 95.0,
+            "take_profit": 115.0,
+            "shares": sized["shares"],
+            "allocated_capital": sized["allocated_capital"],
+            "risk_amount": sized["risk_amount"],
+            "target_profit_amount": sized["target_profit_amount"],
+            "rr_ratio": 3.0,
+        })
+        assert t1["strategy_name"] == "Bullish Ideas Lab"
+        closed = db.close_test5k_trade(t1["id"], exit_price=115.0, status="CLOSED_TP", exit_reason="Hit 3R TP")
+        assert closed["r_multiple"] == 3.0
+        assert closed["realized_pnl"] > 0
+
+        agent = Test5KAgent()
+        payload = agent.get_dashboard_payload()
+        assert payload["account"]["equity"] > 5000.0
+        assert payload["best_strategy"]["strategy_name"] == "Bullish Ideas Lab"
+        assert payload["best_strategy"]["win_rate_pct"] == 100.0
+    finally:
+        db.DB_PATH = orig_db
+        db.DATA_DIR = orig_dir
+        if orig_url is not None:
+            os.environ["DATABASE_URL"] = orig_url
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
@@ -190,4 +248,5 @@ if __name__ == "__main__":
     test_recommendation_agent_3to1()
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
+        test_test5k_agent_and_db(Path(td))
     print("ALL TESTS PASSED")

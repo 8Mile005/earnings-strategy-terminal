@@ -198,6 +198,66 @@ def init_db() -> None:
                 (json.dumps(DEFAULT_STRATEGY_SETTINGS), utc_now_iso()),
             )
 
+        _exec(
+            conn,
+            f"""
+            CREATE TABLE IF NOT EXISTS test5k_account (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                starting_balance {float_t} NOT NULL DEFAULT 5000.0,
+                cash_balance {float_t} NOT NULL DEFAULT 5000.0,
+                auto_enabled INTEGER NOT NULL DEFAULT 1,
+                max_positions INTEGER NOT NULL DEFAULT 5,
+                risk_pct_per_trade {float_t} NOT NULL DEFAULT 2.0,
+                last_cycle_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        )
+        _exec(
+            conn,
+            f"""
+            CREATE TABLE IF NOT EXISTS test5k_trades (
+                id {pk_def},
+                ticker TEXT NOT NULL,
+                company_name TEXT,
+                strategy_name TEXT NOT NULL,
+                strategy_detail TEXT,
+                action_signal TEXT,
+                composite_score {float_t},
+                entry_price {float_t} NOT NULL,
+                stop_loss {float_t} NOT NULL,
+                take_profit {float_t} NOT NULL,
+                shares {float_t} NOT NULL,
+                allocated_capital {float_t} NOT NULL,
+                risk_amount {float_t} NOT NULL,
+                target_profit_amount {float_t} NOT NULL,
+                rr_ratio {float_t} NOT NULL DEFAULT 3.0,
+                current_price {float_t},
+                unrealized_pnl {float_t} DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                exit_price {float_t},
+                realized_pnl {float_t},
+                return_pct {float_t},
+                r_multiple {float_t},
+                exit_reason TEXT,
+                opened_at TEXT NOT NULL,
+                closed_at TEXT,
+                last_checked_at TEXT
+            )
+            """,
+        )
+        _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_status ON test5k_trades(status)")
+        _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_strategy ON test5k_trades(strategy_name)")
+        _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_ticker ON test5k_trades(ticker)")
+
+        existing_t5k = _exec(conn, "SELECT id FROM test5k_account WHERE id = 1").fetchone()
+        if not existing_t5k:
+            _exec(
+                conn,
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 5, 2.0, ?)",
+                (utc_now_iso(),),
+            )
+
 
 def get_settings() -> Dict[str, Any]:
     with get_conn() as conn:
@@ -557,3 +617,201 @@ def compute_analytics() -> Dict[str, Any]:
         "top_winners": top_winners,
         "top_losers": top_losers,
     }
+
+
+# =========================================================================
+# TEST 5K DEMO PORTFOLIO PERSISTENCE
+# =========================================================================
+def get_test5k_account() -> Dict[str, Any]:
+    with get_conn() as conn:
+        row = _exec(conn, "SELECT * FROM test5k_account WHERE id = 1").fetchone()
+        if not row:
+            now_iso = utc_now_iso()
+            _exec(
+                conn,
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 5, 2.0, ?)",
+                (now_iso,),
+            )
+            row = _exec(conn, "SELECT * FROM test5k_account WHERE id = 1").fetchone()
+        return dict(row)
+
+
+def update_test5k_account(
+    auto_enabled: Optional[bool] = None,
+    max_positions: Optional[int] = None,
+    risk_pct_per_trade: Optional[float] = None,
+    last_cycle_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    acc = get_test5k_account()
+    new_auto = int(auto_enabled) if auto_enabled is not None else int(acc["auto_enabled"])
+    new_max = int(max_positions) if max_positions is not None else int(acc["max_positions"])
+    new_risk = float(risk_pct_per_trade) if risk_pct_per_trade is not None else float(acc["risk_pct_per_trade"])
+    new_cycle = last_cycle_at if last_cycle_at is not None else acc.get("last_cycle_at")
+    now_iso = utc_now_iso()
+    with get_conn() as conn:
+        _exec(
+            conn,
+            "UPDATE test5k_account SET auto_enabled = ?, max_positions = ?, risk_pct_per_trade = ?, last_cycle_at = ?, updated_at = ? WHERE id = 1",
+            (new_auto, new_max, new_risk, new_cycle, now_iso),
+        )
+    return get_test5k_account()
+
+
+def reset_test5k_account(starting_balance: float = 5000.0) -> Dict[str, Any]:
+    now_iso = utc_now_iso()
+    bal = round(float(starting_balance), 2)
+    with get_conn() as conn:
+        _exec(conn, "DELETE FROM test5k_trades")
+        _exec(
+            conn,
+            """
+            INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, last_cycle_at, updated_at)
+            VALUES (1, ?, ?, 1, 5, 2.0, NULL, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                starting_balance = excluded.starting_balance,
+                cash_balance = excluded.cash_balance,
+                last_cycle_at = NULL,
+                updated_at = excluded.updated_at
+            """,
+            (bal, bal, now_iso),
+        )
+    return get_test5k_account()
+
+
+def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
+    """Open a demo trade and atomically deduct allocated_capital from cash_balance."""
+    now_iso = utc_now_iso()
+    alloc = round(float(trade["allocated_capital"]), 2)
+    with get_conn() as conn:
+        acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
+        cash = float(acc["cash_balance"]) if acc else 5000.0
+        if alloc > cash + 0.05:
+            raise ValueError(f"Insufficient cash balance (${cash:.2f}) for allocation (${alloc:.2f}).")
+        new_cash = round(max(0.0, cash - alloc), 2)
+        _exec(
+            conn,
+            "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
+            (new_cash, now_iso),
+        )
+        cur = _exec(
+            conn,
+            """
+            INSERT INTO test5k_trades (
+                ticker, company_name, strategy_name, strategy_detail, action_signal, composite_score,
+                entry_price, stop_loss, take_profit, shares, allocated_capital,
+                risk_amount, target_profit_amount, rr_ratio, current_price, unrealized_pnl,
+                status, opened_at, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+            RETURNING id
+            """,
+            (
+                trade["ticker"].upper(),
+                trade.get("company_name"),
+                trade["strategy_name"],
+                trade.get("strategy_detail"),
+                trade.get("action_signal"),
+                trade.get("composite_score"),
+                round(float(trade["entry_price"]), 2),
+                round(float(trade["stop_loss"]), 2),
+                round(float(trade["take_profit"]), 2),
+                round(float(trade["shares"]), 4),
+                alloc,
+                round(float(trade["risk_amount"]), 2),
+                round(float(trade["target_profit_amount"]), 2),
+                round(float(trade.get("rr_ratio", 3.0)), 2),
+                round(float(trade.get("current_price") or trade["entry_price"]), 2),
+                0.0,
+                trade.get("opened_at") or now_iso,
+                now_iso,
+            ),
+        )
+        row = cur.fetchone()
+        trade_id = int(row["id"])
+        created = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        return dict(created)
+
+
+def update_open_test5k_mark_to_market(trade_id: int, current_price: float) -> None:
+    now_iso = utc_now_iso()
+    with get_conn() as conn:
+        row = _exec(conn, "SELECT entry_price, shares, status FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        if not row or row["status"] != "OPEN":
+            return
+        cur_p = round(float(current_price), 2)
+        unreal = round((cur_p - float(row["entry_price"])) * float(row["shares"]), 2)
+        _exec(
+            conn,
+            "UPDATE test5k_trades SET current_price = ?, unrealized_pnl = ?, last_checked_at = ? WHERE id = ?",
+            (cur_p, unreal, now_iso, trade_id),
+        )
+
+
+def close_test5k_trade(
+    trade_id: int,
+    exit_price: float,
+    status: str,
+    exit_reason: str,
+    closed_at: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    now_iso = utc_now_iso()
+    close_ts = closed_at or now_iso
+    with get_conn() as conn:
+        row = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        if not row or row["status"] != "OPEN":
+            return dict(row) if row else None
+
+        entry = float(row["entry_price"])
+        sl = float(row["stop_loss"])
+        shares = float(row["shares"])
+        alloc = float(row["allocated_capital"])
+        ex_px = round(float(exit_price), 2)
+        proceeds = round(shares * ex_px, 2)
+        realized = round(proceeds - alloc, 2)
+        ret_pct = round(((ex_px - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+        risk_ps = max(0.01, entry - sl)
+        r_mult = round((ex_px - entry) / risk_ps, 2)
+
+        acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
+        cash = float(acc["cash_balance"]) if acc else 0.0
+        _exec(
+            conn,
+            "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
+            (round(cash + proceeds, 2), now_iso),
+        )
+        _exec(
+            conn,
+            """
+            UPDATE test5k_trades
+            SET status = ?, exit_price = ?, current_price = ?, unrealized_pnl = 0.0,
+                realized_pnl = ?, return_pct = ?, r_multiple = ?, exit_reason = ?,
+                closed_at = ?, last_checked_at = ?
+            WHERE id = ?
+            """,
+            (status, ex_px, ex_px, realized, ret_pct, r_mult, exit_reason, close_ts, now_iso, trade_id),
+        )
+        updated = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        return dict(updated)
+
+
+def list_test5k_trades(
+    strategy_name: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 500,
+) -> List[Dict[str, Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if strategy_name and strategy_name != "ALL":
+        clauses.append("strategy_name = ?")
+        params.append(strategy_name)
+    if status and status != "ALL":
+        clauses.append("status = ?")
+        params.append(status)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    params.append(limit)
+    with get_conn() as conn:
+        rows = _exec(
+            conn,
+            f"SELECT * FROM test5k_trades {where} ORDER BY id DESC LIMIT ?",
+            tuple(params),
+        ).fetchall()
+    return [dict(r) for r in rows]

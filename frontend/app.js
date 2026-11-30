@@ -29,6 +29,10 @@ const state = {
   recSelected: null,
   recEntryMode: "market",
   recFilter: "ALL",
+  test5kLoadedOnce: false,
+  test5kData: null,
+  test5kFilterStatus: "ALL",
+  test5kFilterStrategy: "ALL",
 };
 
 const PRESETS = {
@@ -184,6 +188,11 @@ function switchTab(tab) {
   if (tab === "recommendations" && !state.recLoadedOnce) {
     state.recLoadedOnce = true;
     loadRecommendations(false);
+  }
+  if (tab === "test5k") {
+    const firstLoad = !state.test5kLoadedOnce;
+    state.test5kLoadedOnce = true;
+    loadTest5kDashboard(firstLoad);
   }
 }
 
@@ -2128,6 +2137,441 @@ bindPillGroup("recEntryModePills", "mode", "recEntryMode", () => {
 });
 bindPillGroup("recFilterPills", "recfilter", "recFilter", () => {
   if (state.recData) renderRecTable();
+});
+
+// =========================================================================
+// TEST 5K DEMO AGENT (DRIBBBLE PORTFOLIO STUDIO + 3:1 STRATEGY BENCHMARK)
+// =========================================================================
+function t5kStrategyBadgeClass(sname) {
+  if (sname === "Pre-Earnings Strategy") return "badge-pass";
+  if (sname === "Bullish Ideas Lab") return "badge-buy";
+  if (sname === "ACF 10-K Valuation") return "badge-watch";
+  return "badge-strong-buy";
+}
+
+function t5kBuildSplineSvg(values, strokeColor, fillColor, dotBorder, highlightLabel) {
+  const pts = values && values.length >= 2 ? values : [5000, 5000, 5000];
+  const w = 380, h = 92, padX = 14, padY = 14;
+  const minV = Math.min(...pts);
+  const maxV = Math.max(...pts);
+  const span = Math.max(10, maxV - minV);
+  const coords = pts.map((v, i) => {
+    const x = padX + (i / (pts.length - 1)) * (w - padX * 2);
+    const y = padY + (1 - (v - minV) / span) * (h - padY * 2);
+    return [x, y];
+  });
+  let d = `M ${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)}`;
+  for (let i = 1; i < coords.length; i++) {
+    const [x0, y0] = coords[i - 1];
+    const [x1, y1] = coords[i];
+    const mx = ((x0 + x1) / 2).toFixed(1);
+    d += ` C ${mx} ${y0.toFixed(1)}, ${mx} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  }
+  const areaD = `${d} L ${coords[coords.length - 1][0].toFixed(1)} ${h} L ${coords[0][0].toFixed(1)} ${h} Z`;
+  const midIdx = Math.max(0, Math.min(coords.length - 1, Math.floor(coords.length * 0.65)));
+  const [hx, hy] = coords[midIdx];
+  return `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" style="overflow:visible;">
+      <path d="${areaD}" fill="${fillColor}" />
+      <path d="${d}" fill="none" stroke="${strokeColor}" stroke-width="2.6" stroke-linecap="round" />
+      <circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="4.5" fill="#ffffff" stroke="${dotBorder}" stroke-width="2.5" />
+      ${highlightLabel ? `<rect x="${(hx - 24).toFixed(1)}" y="${Math.max(0, hy - 26).toFixed(1)}" width="48" height="17" rx="5" fill="${dotBorder}" /><text x="${hx.toFixed(1)}" y="${Math.max(11, hy - 14).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">${highlightLabel}</text>` : ""}
+    </svg>
+  `;
+}
+
+function renderTest5kDashboard(payload) {
+  if (!payload || !payload.account) return;
+  const acc = payload.account;
+  const ag = payload.agent || {};
+  const best = payload.best_strategy || {};
+  const strats = payload.strategy_stats || [];
+  const curve = payload.equity_curve || [];
+  const trades = payload.trades || [];
+
+  // Header & Sidebar badges
+  document.getElementById("t5kStatusMeta").textContent =
+    `Test 5K Agent (${ag.state || "READY"}) · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Last cycle: ${ag.last_cycle_at || "Ready"}`;
+  document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
+  document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
+
+  // Allocation totals across 3 visual buckets matching Dribbble middle card
+  const findStrat = (name) => strats.find((s) => s.strategy_name === name) || { allocated_capital: 0, trades_count: 0, total_pnl: 0 };
+  const sPre = findStrat("Pre-Earnings Strategy");
+  const sCon = findStrat("Multi-Strategy Consensus");
+  const sBull = findStrat("Bullish Ideas Lab");
+  const sAcf = findStrat("ACF 10-K Valuation");
+  const bucket1 = Math.round((sPre.allocated_capital || 0) + (sCon.allocated_capital || 0));
+  const bucket2 = Math.round(sBull.allocated_capital || 0);
+  const bucket3 = Math.round(sAcf.allocated_capital || 0);
+  const totalAlloc = Math.max(1, acc.allocated_capital || bucket1 + bucket2 + bucket3);
+  const pct2 = Math.round((bucket2 / totalAlloc) * 100);
+
+  // Radial 3-Segment Gauge calculations (circumference radius 58)
+  const r = 58;
+  const c = 2 * Math.PI * r;
+  const arcTotal = c * 0.75; // 270 degree gauge matching picture
+  const eqBase = Math.max(1, acc.equity || 5000);
+  const cashRatio = Math.max(0.08, Math.min(0.85, acc.cash_balance / eqBase));
+  const posRatio = Math.max(0.05, Math.min(0.85 - cashRatio, acc.allocated_capital / eqBase));
+  const targetRatio = Math.max(0.06, 1.0 - cashRatio - posRatio);
+
+  const seg1Len = arcTotal * cashRatio;
+  const seg2Len = arcTotal * posRatio;
+  const seg3Len = arcTotal * targetRatio;
+
+  // Row 1: 3 Dribbble Bento Cards
+  document.getElementById("t5kBentoTop").innerHTML = `
+    <!-- Card 1: Account Card (Purple-Platinum Split Debit Card + Balances) -->
+    <div class="t5k-card">
+      <div class="t5k-card-head">
+        <span class="t5k-card-title">My demo account</span>
+        <button class="t5k-chip-link" onclick="document.getElementById('t5kOrderSym').focus()">+ Open trade</button>
+      </div>
+      <div class="t5k-bank-card">
+        <div class="t5k-bank-left">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.9);display:inline-block;"></span>
+            <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.45);margin-left:-8px;display:inline-block;"></span>
+            <span style="font-size:10px;font-weight:700;letter-spacing:0.04em;opacity:0.95;">TEST 5K</span>
+          </div>
+          <div>
+            <div style="font-size:16px;font-weight:800;margin-bottom:2px;">$${Number(acc.equity).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+            <div class="t5k-bank-digits">**** 5000</div>
+          </div>
+        </div>
+        <div class="t5k-bank-right">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#0f172a;">3:1 DEMO</strong>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} OPEN</span>
+            <span class="t5k-bank-digits" style="color:#475569;">2% RISK</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="t5k-ledger-row"><span>Starting Capital</span><strong>$${Number(acc.starting_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
+        <div class="t5k-ledger-row"><span>Available Cash</span><strong>$${Number(acc.cash_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
+        <div class="t5k-ledger-row"><span>Capital in Trades</span><strong>$${Number(acc.allocated_capital).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
+        <div class="t5k-ledger-row"><span>Settled Win Rate</span><strong>${acc.win_rate_pct !== null ? `${acc.win_rate_pct}% (${acc.wins}W/${acc.losses}L)` : `${acc.open_count} Open (Live)`}</strong></div>
+      </div>
+    </div>
+
+    <!-- Card 2: Strategy Allocation Plan (3 Dribbble Column Blocks) -->
+    <div class="t5k-card">
+      <div class="t5k-card-head">
+        <span class="t5k-card-title">Strategy allocation</span>
+        <button class="t5k-chip-link" onclick="document.getElementById('t5kStrategyBody').scrollIntoView({behavior:'smooth'})">View details &rsaquo;</button>
+      </div>
+      <div>
+        <div class="t5k-big-num">$${Math.round(acc.allocated_capital).toLocaleString()}</div>
+        <div style="font-size:12px;color:#64748b;margin-top:4px;">Capital deployed across strategies (${acc.total_trades} trades)</div>
+      </div>
+      <div class="t5k-alloc-bars">
+        <div class="t5k-alloc-col">
+          <div class="t5k-alloc-val">$${bucket1.toLocaleString()}</div>
+          <div class="t5k-bar-blk dark" style="height:82px;">
+            <span class="t5k-bar-pill">${(sPre.trades_count || 0) + (sCon.trades_count || 0)}x</span>
+          </div>
+          <div class="t5k-alloc-lbl" title="Pre-Earnings & Multi-Strategy">Consensus / Earn</div>
+        </div>
+        <div class="t5k-alloc-col">
+          <div class="t5k-alloc-val">$${bucket2.toLocaleString()}</div>
+          <div class="t5k-bar-blk violet" style="height:82px;">
+            <span class="t5k-bar-pill">${pct2}%</span>
+          </div>
+          <div class="t5k-alloc-lbl">Bullish Ideas 67</div>
+        </div>
+        <div class="t5k-alloc-col">
+          <div class="t5k-alloc-val">$${bucket3.toLocaleString()}</div>
+          <div class="t5k-bar-blk striped" style="height:82px;">
+            <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;">${sAcf.trades_count || 0}x</span>
+          </div>
+          <div class="t5k-alloc-lbl">ACF 10-K Value</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 3: Thick 3-Color Arc Gauge Card -->
+    <div class="t5k-card">
+      <div class="t5k-gauge-wrap">
+        <div style="position:relative;width:168px;height:148px;display:flex;align-items:center;justify-content:center;">
+          <svg viewBox="0 0 150 150" width="160" height="160" style="transform:rotate(135deg);">
+            <circle cx="75" cy="75" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="13" stroke-dasharray="${arcTotal.toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round"/>
+            <circle cx="75" cy="75" r="${r}" fill="none" stroke="#f97352" stroke-width="13" stroke-dasharray="${seg1Len.toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round"/>
+            <circle cx="75" cy="75" r="${r}" fill="none" stroke="#facc15" stroke-width="13" stroke-dasharray="${seg2Len.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-seg1Len).toFixed(1)}" stroke-linecap="round"/>
+            <circle cx="75" cy="75" r="${r}" fill="none" stroke="#7c5cff" stroke-width="13" stroke-dasharray="${seg3Len.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-(seg1Len + seg2Len)).toFixed(1)}" stroke-linecap="round"/>
+          </svg>
+          <div style="position:absolute;text-align:center;margin-top:4px;">
+            <div style="font-size:26px;font-weight:800;color:#0f172a;letter-spacing:-0.03em;">$${Math.round(acc.cash_balance).toLocaleString()}</div>
+            <div style="font-size:11.5px;color:#64748b;font-weight:500;">Available</div>
+          </div>
+        </div>
+        <div class="t5k-gauge-legend">
+          <span class="t5k-dot-leg"><i style="background:#f97352;"></i>Cash</span>
+          <span class="t5k-dot-leg"><i style="background:#facc15;"></i>In Trades</span>
+          <span class="t5k-dot-leg"><i style="background:#7c5cff;"></i>+$${Math.round(acc.open_target_3r).toLocaleString()} 3R Target</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Row 2: Equity Return Spline Card + Signature Solid Electric Violet Best Strategy Card
+  const curveVals = curve.map((p) => Number(p.equity || 5000));
+  const lastCurveLbl = curve.length ? curve[curve.length - 1].label : "Live";
+  const pnlSign = acc.total_pnl >= 0 ? "+" : "-";
+  const pnlAbs = Math.abs(acc.total_pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bestPnl = Number(best.total_pnl || 0);
+  const bestSign = bestPnl >= 0 ? "+" : "-";
+  const bestAbs = Math.abs(bestPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bestBadge = best.win_rate_pct !== null && best.win_rate_pct !== undefined
+    ? `${best.win_rate_pct}% Win`
+    : `${best.trades_count || 0} Trades`;
+
+  document.getElementById("t5kBentoBottom").innerHTML = `
+    <div class="t5k-card">
+      <div class="t5k-card-head">
+        <span class="t5k-card-title">Portfolio Return (Real Market)</span>
+        <span style="font-size:12px;color:#64748b;">Risk 1R: $${acc.open_risk_1r} &rarr; TP 3R: +$${acc.open_target_3r}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:165px 1fr;gap:14px;align-items:end;">
+        <div>
+          <div class="t5k-big-num">${pnlSign}$${pnlAbs}</div>
+          <div style="margin-top:8px;">
+            <span class="${acc.total_pnl >= 0 ? "t5k-delta-pos" : "t5k-delta-neg"}">${acc.total_pnl >= 0 ? "&#8593;" : "&#8595;"} ${acc.total_return_pct >= 0 ? "+" : ""}${acc.total_return_pct}%</span>
+          </div>
+        </div>
+        <div>
+          ${t5kBuildSplineSvg(curveVals, "#6c47ff", "rgba(108, 71, 255, 0.08)", "#111827", lastCurveLbl)}
+        </div>
+      </div>
+    </div>
+
+    <div class="t5k-card-violet">
+      <div class="t5k-card-head" style="margin-bottom:10px;">
+        <span style="font-size:15px;font-weight:700;color:#ffffff;">#1 Strategy: ${best.strategy_name || "Pending Trades"}</span>
+        <span style="font-size:12px;color:rgba(255,255,255,0.85);">3:1 Leaderboard &rsaquo;</span>
+      </div>
+      <div style="display:grid;grid-template-columns:175px 1fr;gap:14px;align-items:end;">
+        <div>
+          <div style="font-size:32px;font-weight:800;letter-spacing:-0.04em;color:#ffffff;">${bestSign}$${bestAbs}</div>
+          <div style="margin-top:8px;display:flex;gap:6px;align-items:center;">
+            <span class="t5k-delta-white">${bestBadge}</span>
+            ${best.avg_r_multiple !== null && best.avg_r_multiple !== undefined ? `<span class="t5k-delta-white">${best.avg_r_multiple > 0 ? "+" : ""}${best.avg_r_multiple}R avg</span>` : ""}
+          </div>
+        </div>
+        <div>
+          ${t5kBuildSplineSvg(curveVals, "#ffffff", "rgba(255, 255, 255, 0.14)", "#ffffff", best.trades_count ? `${best.trades_count}T` : "Live")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Strategy Benchmark Leaderboard Table
+  const sBody = document.getElementById("t5kStrategyBody");
+  sBody.innerHTML = strats
+    .map((s, idx) => {
+      const wrText = s.win_rate_pct !== null ? `${s.win_rate_pct}%` : "Pending";
+      const avgR = s.avg_r_multiple !== null ? `${s.avg_r_multiple > 0 ? "+" : ""}${s.avg_r_multiple}R` : "—";
+      return `
+        <tr>
+          <td class="mono"><strong>#${idx + 1}</strong></td>
+          <td><span class="badge ${t5kStrategyBadgeClass(s.strategy_name)}">${s.strategy_name}</span></td>
+          <td class="num mono">${s.trades_count}</td>
+          <td class="num mono">${s.open_count}</td>
+          <td class="num mono text-emerald">${s.wins}</td>
+          <td class="num mono text-rose">${s.losses}</td>
+          <td class="num mono"><strong>${wrText}</strong></td>
+          <td class="num mono">$${Number(s.allocated_capital).toLocaleString()}</td>
+          <td class="num mono ${s.realized_pnl >= 0 ? "text-emerald" : "text-rose"}">${s.realized_pnl >= 0 ? "+" : "-"}$${Math.abs(s.realized_pnl).toFixed(2)}</td>
+          <td class="num mono ${s.unrealized_pnl >= 0 ? "text-emerald" : "text-rose"}">${s.unrealized_pnl >= 0 ? "+" : "-"}$${Math.abs(s.unrealized_pnl).toFixed(2)}</td>
+          <td class="num mono ${s.total_pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${s.total_pnl >= 0 ? "+" : "-"}$${Math.abs(s.total_pnl).toFixed(2)}</strong></td>
+          <td class="num mono">${avgR}</td>
+          <td class="num mono">${s.profit_factor ?? "—"}</td>
+        </tr>`;
+    })
+    .join("");
+
+  // Executed & Open Trades Table (Filtered by Strategy Label & Status)
+  let filtered = trades;
+  if (state.test5kFilterStrategy !== "ALL") {
+    filtered = filtered.filter((t) => t.strategy_name === state.test5kFilterStrategy);
+  }
+  if (state.test5kFilterStatus !== "ALL") {
+    filtered = filtered.filter((t) => t.status === state.test5kFilterStatus);
+  }
+  const tBody = document.getElementById("t5kTradesBody");
+  if (!filtered.length) {
+    tBody.innerHTML = `<tr><td colspan="14" class="empty-state">No Test 5K trades match this filter yet. Click "+ Execute 3:1 Trades" above to deploy capital.</td></tr>`;
+    return;
+  }
+
+  tBody.innerHTML = filtered
+    .map((t) => {
+      const isOpen = t.status === "OPEN";
+      const livePx = isOpen ? t.current_price : t.exit_price;
+      const pnl = Number(isOpen ? t.unrealized_pnl : t.realized_pnl) || 0;
+      const liveRetPct = t.entry_price > 0 && livePx ? (((livePx - t.entry_price) / t.entry_price) * 100).toFixed(2) : "0.00";
+      const rTxt = isOpen
+        ? `${Number(liveRetPct) >= 0 ? "+" : ""}${liveRetPct}%`
+        : `${t.r_multiple > 0 ? "+" : ""}${t.r_multiple}R (${t.return_pct > 0 ? "+" : ""}${t.return_pct}%)`;
+      const stBadge =
+        t.status === "CLOSED_TP"
+          ? `<span class="badge badge-pass">CLOSED TP (+3R)</span>`
+          : t.status === "CLOSED_SL"
+          ? `<span class="badge badge-fail">CLOSED SL (-1R)</span>`
+          : t.status === "CLOSED_MANUAL"
+          ? `<span class="badge badge-tbd">CLOSED MANUAL</span>`
+          : `<span class="badge badge-buy">OPEN (LIVE)</span>`;
+      const openedShort = (t.opened_at || "").replace("T", " ").replace("Z", "").slice(0, 16);
+      return `
+        <tr>
+          <td class="mono muted">#${t.id}</td>
+          <td><div class="ticker-cell"><strong>${t.ticker}</strong><span class="sub" style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.company_name || ""}</span></div></td>
+          <td>
+            <span class="badge ${t5kStrategyBadgeClass(t.strategy_name)}">${t.strategy_name}</span>
+            <div class="muted" style="font-size:10px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.strategy_detail || ""}">${t.strategy_detail || ""}</div>
+          </td>
+          <td>${stBadge}</td>
+          <td class="num mono">$${Number(t.entry_price).toFixed(2)}</td>
+          <td class="num mono"><strong>$${Number(livePx || t.entry_price).toFixed(2)}</strong></td>
+          <td class="num mono text-rose">$${Number(t.stop_loss).toFixed(2)}</td>
+          <td class="num mono text-emerald">$${Number(t.take_profit).toFixed(2)}</td>
+          <td class="num mono">${Number(t.shares).toFixed(2)}</td>
+          <td class="num mono">$${Number(t.allocated_capital).toFixed(0)}</td>
+          <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)}</strong></td>
+          <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}">${rTxt}</td>
+          <td class="mono muted" style="font-size:11px;">${openedShort}</td>
+          <td>
+            ${isOpen ? `<button class="ctrl-btn t5k-close-btn" data-t5kid="${t.id}" style="padding:4px 9px;font-size:11px;">Close</button>` : `<span class="muted" style="font-size:11px;">Settled</span>`}
+          </td>
+        </tr>`;
+    })
+    .join("");
+
+  tBody.querySelectorAll(".t5k-close-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const id = b.dataset.t5kid;
+      b.disabled = true;
+      b.textContent = "Closing...";
+      try {
+        const res = await apiFetch(`/api/test5k/trades/${id}/close`, { method: "POST" });
+        state.test5kData = res.dashboard;
+        renderTest5kDashboard(res.dashboard);
+        showToast(`Closed Test 5K trade #${id} at live market price.`);
+      } catch (err) {
+        showToast(`Close failed: ${err.message}`);
+        b.disabled = false;
+        b.textContent = "Close";
+      }
+    });
+  });
+}
+
+async function loadTest5kDashboard(syncOnFirst = false) {
+  try {
+    const data = await apiFetch(syncOnFirst ? "/api/test5k/sync" : "/api/test5k", {
+      method: syncOnFirst ? "POST" : "GET",
+    });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+  } catch (err) {
+    showToast(`Test 5K load failed: ${err.message}`);
+  }
+}
+
+document.getElementById("btnTest5kRun").addEventListener("click", async () => {
+  const btn = document.getElementById("btnTest5kRun");
+  btn.disabled = true;
+  btn.textContent = "Executing 3:1 Trades...";
+  try {
+    const data = await apiFetch("/api/test5k/run", { method: "POST" });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+    showToast(data.agent?.last_action_summary || "Test 5K cycle completed.");
+  } catch (err) {
+    showToast(`Test 5K cycle error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "+ Execute 3:1 Trades";
+  }
+});
+
+document.getElementById("btnTest5kSync").addEventListener("click", async () => {
+  const btn = document.getElementById("btnTest5kSync");
+  btn.disabled = true;
+  btn.textContent = "Syncing...";
+  try {
+    const data = await apiFetch("/api/test5k/sync", { method: "POST" });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+    showToast("Live market prices & SL/TP checks updated.");
+  } catch (err) {
+    showToast(`Sync error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sync Live Prices";
+  }
+});
+
+document.getElementById("btnTest5kAutoToggle").addEventListener("click", async () => {
+  const cur = Boolean(state.test5kData?.agent?.auto_enabled);
+  try {
+    const data = await apiFetch("/api/test5k/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ auto_enabled: !cur }),
+    });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+    showToast(`Test 5K Auto-Trade turned ${!cur ? "ON" : "OFF"}.`);
+  } catch (err) {
+    showToast(`Failed toggling Auto-Trade: ${err.message}`);
+  }
+});
+
+document.getElementById("btnTest5kReset").addEventListener("click", async () => {
+  if (!confirm("Reset Test 5K Demo Portfolio back to $5,000.00 and clear demo trades?")) return;
+  try {
+    const data = await apiFetch("/api/test5k/reset", { method: "POST" });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+    showToast("Test 5K account reset cleanly to $5,000.00.");
+  } catch (err) {
+    showToast(`Reset error: ${err.message}`);
+  }
+});
+
+document.getElementById("btnTest5kOrder").addEventListener("click", async () => {
+  const sym = (document.getElementById("t5kOrderSym").value || "").trim().toUpperCase();
+  const strat = document.getElementById("t5kOrderStrategy").value;
+  if (!sym) return;
+  const btn = document.getElementById("btnTest5kOrder");
+  btn.disabled = true;
+  btn.textContent = "Opening...";
+  try {
+    const res = await apiFetch("/api/test5k/execute", {
+      method: "POST",
+      body: JSON.stringify({ symbol: sym, strategy_name: strat, entry_mode: "market" }),
+    });
+    state.test5kData = res.dashboard;
+    renderTest5kDashboard(res.dashboard);
+    showToast(`Opened 3:1 ${res.trade.strategy_name} trade on ${sym} @ $${res.trade.entry_price}`);
+  } catch (err) {
+    showToast(`Order blocked: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Open 3:1 Demo Trade";
+  }
+});
+
+document.getElementById("t5kFilterStrategy").addEventListener("change", (e) => {
+  state.test5kFilterStrategy = e.target.value;
+  if (state.test5kData) renderTest5kDashboard(state.test5kData);
+});
+bindPillGroup("t5kStatusPills", "t5kstatus", "test5kFilterStatus", () => {
+  if (state.test5kData) renderTest5kDashboard(state.test5kData);
 });
 
 // Boot

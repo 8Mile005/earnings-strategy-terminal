@@ -88,6 +88,12 @@
           <span class="side-pill" id="navRecBadge">3:1</span>
         </button>
 
+        <button class="side-link" data-tab="test5k">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4h-4z"/></svg>
+          <span>Test 5K Demo</span>
+          <span class="side-pill" id="navTest5kBadge">$5K</span>
+        </button>
+
         <button class="side-link" data-tab="agent">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           <span>Main Agent</span>
@@ -1002,6 +1008,139 @@
                 </thead>
                 <tbody id="recTableBody">
                   <tr><td colspan="11" class="empty-state">Running Recommendation Agent across Earnings, Bullish Ideas Lab, and ACF 10-K...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: TEST 5K AGENT (Dribbble Outcrowd Portfolio Studio + 3:1 Strategy Benchmark) -->
+        <section class="tab-panel" id="tab-test5k">
+          <div class="t5k-studio">
+            <div class="t5k-header">
+              <div>
+                <div class="t5k-eyebrow">
+                  <span class="t5k-dot"></span>
+                  <span id="t5kStatusMeta">Test 5K Autonomous Agent · Real Market Prices · 3:1 Risk/Reward</span>
+                </div>
+                <h1 class="t5k-title">Test 5K Demo Portfolio</h1>
+              </div>
+              <div class="t5k-actions">
+                <button class="t5k-btn-ghost" id="btnTest5kSync">Sync Live Prices</button>
+                <button class="t5k-btn-ghost" id="btnTest5kAutoToggle">Auto-Trade: ON</button>
+                <a class="t5k-btn-ghost" href="/api/test5k/export/csv" target="_blank">Export CSV</a>
+                <button class="t5k-btn-ghost danger" id="btnTest5kReset">Reset $5,000</button>
+                <button class="t5k-btn-black" id="btnTest5kRun">+ Execute 3:1 Trades</button>
+              </div>
+            </div>
+
+            <!-- Row 1: 3 Dribbble-Style Bento Cards -->
+            <div class="t5k-bento-top" id="t5kBentoTop"></div>
+
+            <!-- Row 2: Equity Sparkline Card + Solid Violet Best Strategy Card -->
+            <div class="t5k-bento-bottom" id="t5kBentoBottom"></div>
+          </div>
+
+          <!-- Manual 3:1 Order Ticket into Test 5K Portfolio -->
+          <div class="card" style="padding:14px 16px;margin-top:16px;">
+            <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+              <div>
+                <strong style="color:#fff;font-size:13.5px;">Open Custom 3:1 Demo Position ($5,000 Paper Wallet)</strong>
+                <div class="muted" style="font-size:11.5px;">Enters at live Yahoo Finance price, labels the exact strategy name, and locks Stop Loss (-1R) &amp; Take Profit (+3R).</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="t5kOrderSym" class="ctrl-input mono" value="NVDA" placeholder="Ticker (e.g. AAPL)" style="width:125px;text-transform:uppercase;" />
+                <select id="t5kOrderStrategy" class="ctrl-select">
+                  <option value="AUTO" selected>Auto-Label Best Strategy</option>
+                  <option value="Pre-Earnings Strategy">Pre-Earnings Strategy</option>
+                  <option value="Bullish Ideas Lab">Bullish Ideas Lab</option>
+                  <option value="ACF 10-K Valuation">ACF 10-K Valuation</option>
+                  <option value="Multi-Strategy Consensus">Multi-Strategy Consensus</option>
+                </select>
+                <button class="ctrl-btn-primary" id="btnTest5kOrder">Open 3:1 Demo Trade</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Strategy Performance Leaderboard (Which strategy performs best?) -->
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Strategy Benchmark Leaderboard (Best Performing Strategy Analysis)</h3>
+                <p class="muted" style="font-size:12px;">Every demo trade is stored and labeled by strategy so you can measure Win Rate %, Net Profit, and R-Multiples side-by-side.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Strategy Name</th>
+                    <th class="num">Trades</th>
+                    <th class="num">Open</th>
+                    <th class="num">Wins (+3R)</th>
+                    <th class="num">Losses (-1R)</th>
+                    <th class="num">Win Rate</th>
+                    <th class="num">Allocated</th>
+                    <th class="num">Realized P&amp;L</th>
+                    <th class="num">Unrealized P&amp;L</th>
+                    <th class="num">Total P&amp;L</th>
+                    <th class="num">Avg R</th>
+                    <th class="num">PF</th>
+                  </tr>
+                </thead>
+                <tbody id="t5kStrategyBody">
+                  <tr><td colspan="13" class="empty-state">Loading strategy analytics...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Active Positions & Executed Demo Trade Ledger -->
+          <div class="card table-section" style="margin-top:16px;">
+            <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h3>Test 5K Real-Market 3:1 Trade Ledger</h3>
+                <p class="muted" style="font-size:12px;">Real-time mark-to-market tracking against Yahoo Finance bars. Auto-closes when High hits +3R TP or Low hits -1R SL.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="t5kFilterStrategy" class="ctrl-select">
+                  <option value="ALL">All Strategies</option>
+                  <option value="Pre-Earnings Strategy">Pre-Earnings Strategy</option>
+                  <option value="Bullish Ideas Lab">Bullish Ideas Lab</option>
+                  <option value="ACF 10-K Valuation">ACF 10-K Valuation</option>
+                  <option value="Multi-Strategy Consensus">Multi-Strategy Consensus</option>
+                </select>
+                <div class="pill-group" id="t5kStatusPills">
+                  <button class="pill active" data-t5kstatus="ALL">All</button>
+                  <button class="pill" data-t5kstatus="OPEN">Open</button>
+                  <button class="pill" data-t5kstatus="CLOSED_TP">Wins (+3R)</button>
+                  <button class="pill" data-t5kstatus="CLOSED_SL">Losses (-1R)</button>
+                </div>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Ticker</th>
+                    <th>Strategy Label</th>
+                    <th>Status</th>
+                    <th class="num">Entry</th>
+                    <th class="num">Live / Exit</th>
+                    <th class="num">SL (-1R)</th>
+                    <th class="num">TP (+3R)</th>
+                    <th class="num">Shares</th>
+                    <th class="num">Allocated</th>
+                    <th class="num">P&amp;L ($)</th>
+                    <th class="num">R / %</th>
+                    <th>Opened (UTC)</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="t5kTradesBody">
+                  <tr><td colspan="14" class="empty-state">Initializing Test 5K Demo Portfolio...</td></tr>
                 </tbody>
               </table>
             </div>

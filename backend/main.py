@@ -18,15 +18,19 @@ from pydantic import BaseModel
 from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
 from .recommendation_agent import recommendation_agent
+from .test5k_agent import test5k_agent
 from .database import (
     compute_analytics,
     db_backend_label,
     get_scan_runs,
     get_settings,
     init_db,
+    list_test5k_trades,
     query_history,
+    reset_test5k_account,
     save_settings,
     update_record_journal,
+    update_test5k_account,
 )
 from .market_data import enrich_ticker, ny_today
 from .strategy import evaluate_strategy
@@ -39,7 +43,8 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 async def lifespan(_: FastAPI):
     init_db()
     main_agent.start_background_loop()
-    recommendation_agent.warm_in_background(delay_sec=18.0)
+    recommendation_agent.warm_in_background(delay_sec=12.0)
+    test5k_agent.warm_in_background(delay_sec=20.0)
     try:
         yield
     finally:
@@ -307,6 +312,111 @@ def api_analyze_recommendation(
     if res.get("error"):
         raise HTTPException(status_code=404, detail=res["error"])
     return res
+
+
+class Test5KExecuteRequest(BaseModel):
+    symbol: str
+    strategy_name: Optional[str] = None
+    entry_mode: str = "market"
+
+
+class Test5KSettingsRequest(BaseModel):
+    auto_enabled: Optional[bool] = None
+    max_positions: Optional[int] = None
+    risk_pct_per_trade: Optional[float] = None
+
+
+@app.get("/api/test5k")
+def api_get_test5k() -> Dict[str, Any]:
+    return test5k_agent.get_dashboard_payload()
+
+
+@app.post("/api/test5k/run")
+def api_run_test5k() -> Dict[str, Any]:
+    try:
+        return test5k_agent.run_demo_cycle(sync_first=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/test5k/sync")
+def api_sync_test5k() -> Dict[str, Any]:
+    try:
+        test5k_agent.sync_open_positions()
+        return test5k_agent.get_dashboard_payload()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/test5k/execute")
+def api_execute_test5k(req: Test5KExecuteRequest) -> Dict[str, Any]:
+    try:
+        trade = test5k_agent.execute_symbol_demo(
+            symbol=req.symbol,
+            strategy_override=req.strategy_name,
+            entry_mode=req.entry_mode,
+        )
+        return {"trade": trade, "dashboard": test5k_agent.get_dashboard_payload()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/test5k/trades/{trade_id}/close")
+def api_close_test5k_trade(trade_id: int) -> Dict[str, Any]:
+    updated = test5k_agent.close_manual(trade_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Trade not found")
+    return {"trade": updated, "dashboard": test5k_agent.get_dashboard_payload()}
+
+
+@app.patch("/api/test5k/settings")
+def api_update_test5k_settings(req: Test5KSettingsRequest) -> Dict[str, Any]:
+    update_test5k_account(
+        auto_enabled=req.auto_enabled,
+        max_positions=req.max_positions,
+        risk_pct_per_trade=req.risk_pct_per_trade,
+    )
+    return test5k_agent.get_dashboard_payload()
+
+
+@app.post("/api/test5k/reset")
+def api_reset_test5k() -> Dict[str, Any]:
+    reset_test5k_account(starting_balance=5000.0)
+    return test5k_agent.get_dashboard_payload()
+
+
+@app.get("/api/test5k/export/csv")
+def api_export_test5k_csv() -> StreamingResponse:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "ID", "Ticker", "Company", "Strategy Name", "Strategy Detail", "Signal",
+        "Composite Score", "Entry Price", "Stop Loss (-1R)", "Take Profit (+3R)",
+        "Shares", "Allocated ($)", "Risk 1R ($)", "Target 3R ($)", "R:R",
+        "Current/Exit Price", "Status", "Realized/Unrealized P&L ($)",
+        "Return (%)", "R-Multiple", "Opened At", "Closed At", "Exit Reason",
+    ])
+    for t in list_test5k_trades(limit=5000):
+        pnl = t.get("realized_pnl") if t.get("status") != "OPEN" else t.get("unrealized_pnl")
+        px = t.get("exit_price") if t.get("status") != "OPEN" else t.get("current_price")
+        writer.writerow([
+            t.get("id"), t.get("ticker"), t.get("company_name"), t.get("strategy_name"),
+            t.get("strategy_detail"), t.get("action_signal"), t.get("composite_score"),
+            t.get("entry_price"), t.get("stop_loss"), t.get("take_profit"),
+            t.get("shares"), t.get("allocated_capital"), t.get("risk_amount"),
+            t.get("target_profit_amount"), t.get("rr_ratio"), px, t.get("status"),
+            pnl, t.get("return_pct"), t.get("r_multiple"),
+            t.get("opened_at"), t.get("closed_at"), t.get("exit_reason"),
+        ])
+    output.seek(0)
+    fname = f"test5k_strategy_trades_{ny_today().strftime('%Y-%m-%d')}.csv"
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
 
 
 @app.get("/api/history")

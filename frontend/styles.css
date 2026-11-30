@@ -1023,9 +1023,229 @@ body {
 .badge-strong-buy { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
 .badge-buy { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); }
 
+/* Test 5K Dribbble Outcrowd Finance Studio */
+.t5k-studio {
+  background: #f3f5f9;
+  color: #111827;
+  border-radius: 24px;
+  padding: 24px 26px;
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+}
+.t5k-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.t5k-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+.t5k-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6c47ff;
+  box-shadow: 0 0 0 4px rgba(108, 71, 255, 0.16);
+}
+.t5k-title {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+}
+.t5k-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.t5k-btn-ghost {
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #e2e8f0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.14s ease;
+}
+.t5k-btn-ghost:hover { background: #f8fafc; border-color: #cbd5e1; }
+.t5k-btn-ghost.danger:hover { color: #e11d48; border-color: #fecdd3; background: #fff1f2; }
+.t5k-btn-black {
+  background: #111827;
+  color: #ffffff;
+  border: none;
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(17, 24, 39, 0.22);
+  transition: transform 0.12s ease, background 0.14s ease;
+}
+.t5k-btn-black:hover { background: #1e293b; transform: translateY(-1px); }
+.t5k-btn-black:disabled { opacity: 0.6; cursor: wait; }
+
+.t5k-bento-top {
+  display: grid;
+  grid-template-columns: 1.06fr 1fr 0.94fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.t5k-bento-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.t5k-card {
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 20px;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.t5k-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.t5k-card-title { font-size: 15px; font-weight: 700; color: #0f172a; }
+.t5k-chip-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+}
+.t5k-chip-link:hover { background: #e2e8f0; }
+
+/* Signature Split Debit Card */
+.t5k-bank-card {
+  border-radius: 16px;
+  height: 122px;
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  margin-bottom: 14px;
+  box-shadow: 0 10px 24px rgba(108, 71, 255, 0.14);
+}
+.t5k-bank-left {
+  background: linear-gradient(145deg, #6842ff, #8c6eff);
+  color: #ffffff;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+}
+.t5k-bank-right {
+  background: linear-gradient(145deg, #f8fafc, #e9edf5);
+  color: #0f172a;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.t5k-bank-digits { font-family: var(--font-mono); font-size: 11px; opacity: 0.9; letter-spacing: 0.05em; }
+.t5k-ledger-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 0;
+  font-size: 13px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.t5k-ledger-row:last-child { border-bottom: none; padding-bottom: 0; }
+.t5k-ledger-row span { color: #64748b; }
+.t5k-ledger-row strong { font-family: var(--font-mono); color: #0f172a; font-weight: 700; }
+
+/* Allocation 3-Bar Columns */
+.t5k-big-num { font-size: 32px; font-weight: 800; letter-spacing: -0.04em; color: #0f172a; line-height: 1.05; }
+.t5k-alloc-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  align-items: end;
+  margin-top: 14px;
+}
+.t5k-alloc-col { display: flex; flex-direction: column; gap: 6px; }
+.t5k-alloc-val { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #0f172a; }
+.t5k-alloc-lbl { font-size: 10.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t5k-bar-blk {
+  height: 76px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.t5k-bar-blk.dark { background: #111827; color: #ffffff; }
+.t5k-bar-blk.violet { background: linear-gradient(180deg, #7c5cff, #6842ff); color: #ffffff; }
+.t5k-bar-blk.striped {
+  background: repeating-linear-gradient(
+    -45deg,
+    #e2e8f0,
+    #e2e8f0 6px,
+    #f1f5f9 6px,
+    #f1f5f9 12px
+  );
+  border: 1px solid #e2e8f0;
+  color: #334155;
+}
+.t5k-bar-pill {
+  background: rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+/* Gauge Ring Card */
+.t5k-gauge-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; }
+.t5k-gauge-legend { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; font-size: 11.5px; color: #475569; font-weight: 500; }
+.t5k-dot-leg { display: inline-flex; align-items: center; gap: 5px; }
+.t5k-dot-leg i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* Bottom Solid Violet Card ("Best Strategy") */
+.t5k-card-violet {
+  background: linear-gradient(135deg, #6842ff 0%, #8364ff 100%);
+  color: #ffffff;
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 14px 32px rgba(104, 66, 255, 0.34);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.t5k-delta-pos { display: inline-flex; align-items: center; gap: 4px; background: #dcfce7; color: #15803d; padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
+.t5k-delta-neg { display: inline-flex; align-items: center; gap: 4px; background: #ffe4e6; color: #be123c; padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
+.t5k-delta-white { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.22); color: #ffffff; padding: 3px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); }
+
 @media (max-width: 1160px) {
   .kpi-row { grid-template-columns: repeat(2, 1fr); }
-  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid { grid-template-columns: 1fr; }
+  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid, .t5k-bento-top, .t5k-bento-bottom { grid-template-columns: 1fr; }
 }
 @media (max-width: 780px) {
   .sidebar { display: none; }
