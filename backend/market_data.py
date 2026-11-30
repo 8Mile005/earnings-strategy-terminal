@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
@@ -66,10 +68,6 @@ US_MARKET_HOLIDAYS: Set[date] = {
     date(2027, 11, 25), date(2027, 12, 24),
 }
 
-# Simple in-memory TTL cache: key -> (expires_at, data)
-_CACHE: Dict[str, Tuple[float, Any]] = {}
-
-
 def ny_now() -> datetime:
     return datetime.now(NY_TZ)
 
@@ -95,23 +93,41 @@ def trading_days_between(start_d: date, end_d: date) -> int:
     return count
 
 
+# Bounded in-memory TTL cache: key -> (expires_at, data)
+_CACHE_LOCK = threading.Lock()
+_CACHE: Dict[str, Tuple[float, Any]] = {}
+_MAX_CACHE_ITEMS = 160
+
+
 def _cache_get(key: str) -> Optional[Any]:
-    entry = _CACHE.get(key)
-    if not entry:
-        return None
-    expires_at, val = entry
-    if time.time() > expires_at:
-        _CACHE.pop(key, None)
-        return None
-    return val
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, val = entry
+        if time.time() > expires_at:
+            _CACHE.pop(key, None)
+            return None
+        return val
 
 
 def _cache_set(key: str, val: Any, ttl_seconds: int = 900) -> None:
-    _CACHE[key] = (time.time() + ttl_seconds, val)
+    now = time.time()
+    with _CACHE_LOCK:
+        if len(_CACHE) >= _MAX_CACHE_ITEMS:
+            expired = [k for k, (exp, _) in _CACHE.items() if now > exp]
+            for k in expired:
+                _CACHE.pop(k, None)
+            while len(_CACHE) >= _MAX_CACHE_ITEMS:
+                oldest = next(iter(_CACHE))
+                _CACHE.pop(oldest, None)
+        _CACHE[key] = (now + ttl_seconds, val)
 
 
 def clear_market_cache() -> None:
-    _CACHE.clear()
+    with _CACHE_LOCK:
+        _CACHE.clear()
+    gc.collect()
 
 
 def _normalize_timing(raw_time: Optional[str]) -> str:
@@ -450,11 +466,20 @@ def enrich_ticker(
             if hist is None or hist.empty or len(hist) < 20:
                 return None
 
-            info = {}
+            raw_info = {}
             try:
-                info = tk.info or {}
+                raw_info = tk.info or {}
             except Exception:
-                info = {}
+                raw_info = {}
+            info_keys = (
+                "exchange", "shortName", "longName", "sector", "industry",
+                "floatShares", "sharesOutstanding", "heldPercentInstitutions",
+                "shortPercentOfFloat", "marketCap", "trailingPE", "forwardPE",
+                "revenueGrowth", "profitMargins", "operatingMargins",
+                "debtToEquity", "freeCashflow", "totalCash", "totalDebt",
+                "targetMeanPrice",
+            )
+            info = {k: raw_info.get(k) for k in info_keys if k in raw_info}
 
             past_earnings: List[Dict[str, Any]] = []
             past_dates_only: List[str] = []
@@ -665,7 +690,7 @@ def scan_upcoming_earnings_with_audit(
     enriched_list: List[Dict[str, Any]] = []
     rejected_yf: List[Dict[str, str]] = []
 
-    with ThreadPoolExecutor(max_workers=12) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [
             pool.submit(enrich_ticker, row["ticker"], row, rel_vol_threshold, False)
             for row in candidates

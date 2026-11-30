@@ -138,11 +138,18 @@ async function apiFetch(url, opts = {}) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    let detail = errText;
+    let detail = "";
     try {
       const parsed = JSON.parse(errText);
       if (parsed.detail) detail = parsed.detail;
-    } catch (_) {}
+    } catch (_) {
+      const stripped = errText.trim();
+      if (stripped.startsWith("<") || res.status >= 502) {
+        detail = `Server busy or warming up (HTTP ${res.status}). Retrying shortly...`;
+      } else {
+        detail = stripped.slice(0, 220);
+      }
+    }
     throw new Error(detail || `HTTP ${res.status}`);
   }
   return res.json();
@@ -2007,13 +2014,44 @@ function renderRecommendationsView() {
 
 async function loadRecommendations(forceRefresh = false) {
   const btn = document.getElementById("btnRunRecAgent");
-  const orig = btn.textContent;
+  const orig = "Refresh 3:1 Scan";
   btn.disabled = true;
   btn.textContent = "Scanning All Strategies...";
   try {
-    const data = await apiFetch(forceRefresh ? "/api/recommendations/run" : "/api/recommendations", {
+    let data = await apiFetch(forceRefresh ? "/api/recommendations/run" : "/api/recommendations", {
       method: forceRefresh ? "POST" : "GET",
     });
+
+    if (data.warming) {
+      if (data.recommendations && data.recommendations.length > 0) {
+        state.recData = data;
+        if (!state.recSelected) {
+          state.recSelected = data.summary?.top_pick || data.recommendations?.[0] || null;
+        }
+        renderRecommendationsView();
+      } else {
+        document.getElementById("recDetailContainer").innerHTML =
+          `<div class="card" style="padding:28px;text-align:center;color:var(--text-muted);">Recommendation Agent is synthesizing Earnings, Bullish Ideas Lab (67), and ACF 10-K in the background... Results will appear automatically.</div>`;
+      }
+
+      for (let attempt = 0; attempt < 40; attempt++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        try {
+          const poll = await apiFetch("/api/recommendations");
+          if (!poll.warming && (poll.recommendations || []).length > 0) {
+            data = poll;
+            break;
+          }
+          if (poll.recommendations && poll.recommendations.length > 0 && !forceRefresh) {
+            data = poll;
+            break;
+          }
+        } catch (_) {
+          // Tolerate transient cold-boot / busy ticks while polling
+        }
+      }
+    }
+
     state.recData = data;
     if (!state.recSelected || forceRefresh) {
       state.recSelected = data.summary?.top_pick || data.recommendations?.[0] || null;
@@ -2021,11 +2059,13 @@ async function loadRecommendations(forceRefresh = false) {
     const buyCount = (data.summary?.strong_buy_count || 0) + (data.summary?.buy_count || 0);
     document.getElementById("navRecBadge").textContent = buyCount > 0 ? `${buyCount} · 3:1` : "3:1";
     renderRecommendationsView();
-    if (forceRefresh) {
+    if (forceRefresh && !data.warming) {
       showToast(`Recommendation Agent ranked ${data.summary?.scanned_count || 0} stocks across all 3 engines (3:1 R:R).`);
     }
   } catch (err) {
-    document.getElementById("recDetailContainer").innerHTML = `<div class="card" style="padding:20px;color:#fda4af;">Recommendation Agent error: ${err.message}</div>`;
+    const box = document.getElementById("recDetailContainer");
+    box.innerHTML = `<div class="card" style="padding:20px;color:#fda4af;"></div>`;
+    box.firstElementChild.textContent = `Recommendation Agent error: ${err.message}`;
   } finally {
     btn.disabled = false;
     btn.textContent = orig;
@@ -2094,7 +2134,7 @@ bindPillGroup("recFilterPills", "recfilter", "recFilter", () => {
 (async function init() {
   refreshHealthBadge();
   loadAgentStatus();
-  for (let attempt = 0; attempt < 25; attempt++) {
+  for (let attempt = 0; attempt < 75; attempt++) {
     try {
       const cached = await apiFetch("/api/scan/cached");
       if (cached.agent) renderAgentTab(cached.agent);
@@ -2114,7 +2154,8 @@ bindPillGroup("recFilterPills", "recfilter", "recFilter", () => {
       }
       break;
     } catch (_) {
-      break;
+      document.getElementById("scanStatusText").textContent = "Waking cloud server...";
+      await new Promise((r) => setTimeout(r, 2500));
     }
   }
   await runScan(false);

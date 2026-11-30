@@ -1,5 +1,7 @@
+import gc
 import json
 import os
+import threading
 import time
 import urllib.request
 import urllib.error
@@ -16,18 +18,29 @@ SEC_HEADERS = {"User-Agent": "ACFStockAnalyzer abdulahadqoziboyev755@gmail.com"}
 YF_HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
 
 
+_FILE_LOCK = threading.Lock()
+
+
 def _fetch_json(url, headers, cache_name=None, ttl_sec=3600):
     if cache_name:
         cpath = os.path.join(CACHE_DIR, cache_name)
-        if os.path.exists(cpath) and (time.time() - os.path.getmtime(cpath) < ttl_sec):
-            with open(cpath, "r") as f:
-                return json.load(f)
+        with _FILE_LOCK:
+            if os.path.exists(cpath) and (time.time() - os.path.getmtime(cpath) < ttl_sec):
+                try:
+                    with open(cpath, "r") as f:
+                        return json.load(f)
+                except Exception:
+                    pass
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=12) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if cache_name:
-        with open(os.path.join(CACHE_DIR, cache_name), "w") as f:
-            json.dump(data, f)
+        cpath = os.path.join(CACHE_DIR, cache_name)
+        tmp_path = f"{cpath}.{threading.get_ident()}.tmp"
+        with _FILE_LOCK:
+            with open(tmp_path, "w") as f:
+                json.dump(data, f)
+            os.replace(tmp_path, cpath)
     return data
 
 
@@ -238,6 +251,8 @@ def fetch_company_dataset(symbol, prefer_seed=True):
     buybacks = _extract_annual_tag(gaap, ["PaymentsForRepurchaseOfCommonStock"], ("USD",), 1e6)
 
     years = sorted(rev.keys())[-6:]
+    del cf, gaap, dei
+    gc.collect()
     if len(years) < 3:
         raise ValueError(f"Insufficient annual SEC 10-K revenue years found for '{sym}' ({years}).")
 

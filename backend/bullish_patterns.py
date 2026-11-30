@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -17,7 +18,9 @@ logger = logging.getLogger(__name__)
 
 BENCHMARK_PATH = Path(__file__).resolve().parent / "bullish_benchmark_2y.json"
 _BENCHMARK_CACHE: Optional[Dict[str, Any]] = None
+_OHLCV_LOCK = threading.Lock()
 _OHLCV_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
+_MAX_OHLCV_CACHE = 24
 
 PATTERN_DESCRIPTIONS: Dict[str, str] = {
     "Ind: MACD Bullish Divergence": "Price makes a lower low while MACD prints a higher low, confirming fading selling pressure and momentum shift.",
@@ -819,15 +822,20 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
 def fetch_stock_ohlcv(symbol: str, period: str = "2y") -> Optional[pd.DataFrame]:
     sym = symbol.strip().upper().replace("/", "-").replace(".", "-")
     now = time.time()
-    cached = _OHLCV_CACHE.get(sym)
-    if cached and now - cached[0] < 600:
-        return cached[1]
+    with _OHLCV_LOCK:
+        cached = _OHLCV_CACHE.get(sym)
+        if cached and now - cached[0] < 600:
+            return cached[1]
     try:
         hist = yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=True)
         if hist is None or hist.empty:
             return None
         hist = hist[["Open", "High", "Low", "Close", "Volume"]].dropna()
-        _OHLCV_CACHE[sym] = (now, hist)
+        with _OHLCV_LOCK:
+            while len(_OHLCV_CACHE) >= _MAX_OHLCV_CACHE:
+                oldest = next(iter(_OHLCV_CACHE))
+                _OHLCV_CACHE.pop(oldest, None)
+            _OHLCV_CACHE[sym] = (now, hist)
         return hist
     except Exception as exc:
         logger.debug("Failed fetching OHLCV for %s: %s", sym, exc)

@@ -9,6 +9,7 @@ Synthesizes every strategy in the terminal:
 
 from __future__ import annotations
 
+import gc
 import logging
 import math
 import threading
@@ -163,9 +164,11 @@ def _build_3to1_plan(
 class RecommendationAgent:
     """Autonomous multi-strategy synthesis & 3:1 trade recommendation coordinator."""
 
-    def __init__(self, cache_ttl_sec: int = 600) -> None:
+    def __init__(self, cache_ttl_sec: int = 900) -> None:
         self.cache_ttl_sec = cache_ttl_sec
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()
+        self._is_running: bool = False
         self._cached_scan: Optional[Dict[str, Any]] = None
         self._cached_at: float = 0.0
         self.state: str = "IDLE"
@@ -515,7 +518,7 @@ class RecommendationAgent:
             ctx = acf_data_fetcher.fetch_market_context()
             rows: List[Dict[str, Any]] = []
 
-            with ThreadPoolExecutor(max_workers=6) as ex:
+            with ThreadPoolExecutor(max_workers=2) as ex:
                 futs = {ex.submit(self.analyze_symbol, sym, "market", ctx): sym for sym in universe}
                 for fut in as_completed(futs):
                     try:
@@ -524,6 +527,7 @@ class RecommendationAgent:
                             rows.append(res)
                     except Exception as exc:
                         logger.debug("Recommendation candidate failed (%s): %s", futs[fut], exc)
+            gc.collect()
 
             verdict_rank = {"STRONG BUY": 4, "BUY": 3, "WATCH": 2, "AVOID": 1}
             rows.sort(
@@ -571,10 +575,70 @@ class RecommendationAgent:
             self.last_error = str(exc)
             raise
 
-    def warm_in_background(self, delay_sec: float = 20.0) -> None:
-        """Pre-warm the 3:1 recommendation cache after initial earnings scan settles."""
+    def start_background_scan(self, force_refresh: bool = False) -> None:
+        """Launch a single background 3:1 basket scan without blocking HTTP callers."""
+        with self._run_lock:
+            if self._is_running:
+                return
+            self._is_running = True
+            self.state = "SCANNING"
+
+        def _job() -> None:
+            try:
+                self.run_basket_recommendations(force_refresh=force_refresh)
+            except Exception as exc:
+                logger.warning("Background 3:1 recommendation scan failed: %s", exc)
+            finally:
+                with self._run_lock:
+                    self._is_running = False
+
+        t = threading.Thread(target=_job, name="RecAgentScan", daemon=True)
+        t.start()
+
+    def get_cached_or_start(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """Fast non-blocking response for HTTP endpoints (prevents Render 502 timeouts)."""
+        now = time.time()
+        with self._lock:
+            cached = self._cached_scan
+            fresh = cached is not None and (now - self._cached_at) < self.cache_ttl_sec
+
+        if fresh and not force_refresh:
+            return {**cached, "warming": False}
+
+        self.start_background_scan(force_refresh=force_refresh)
+        if cached is not None and not force_refresh:
+            return {**cached, "warming": True}
+
+        return {
+            "warming": True,
+            "agent": {
+                "name": "RecommendationAgent",
+                "state": self.state if self.state != "IDLE" else "SCANNING",
+                "rr_target": "3:1",
+                "engines": ["Earnings Strategy", "Bullish Ideas Lab (67)", "ACF 10-K Valuation", "Performance Lab"],
+                "last_duration_sec": self.last_duration_sec,
+                "scanned_at": cached["agent"].get("scanned_at") if cached else None,
+            },
+            "summary": cached["summary"] if cached else {
+                "scanned_count": 0,
+                "strong_buy_count": 0,
+                "buy_count": 0,
+                "watch_count": 0,
+                "top_pick": None,
+                "historical_pass_eval": 0,
+            },
+            "recommendations": cached["recommendations"] if cached else [],
+        }
+
+    def warm_in_background(self, delay_sec: float = 5.0) -> None:
+        """Wait for MainMarketAgent boot scan to finish before warming 3:1 recommendations."""
         def _worker() -> None:
             time.sleep(delay_sec)
+            # Wait up to 150s so MainMarketAgent finishes its yfinance scan first (prevents 512MB RAM spike)
+            waited = 0.0
+            while waited < 150.0 and main_agent.state in ("INITIALIZING", "SCANNING", "UPDATING_OUTCOMES"):
+                time.sleep(2.5)
+                waited += 2.5
             try:
                 self.run_basket_recommendations(force_refresh=False)
             except Exception as exc:

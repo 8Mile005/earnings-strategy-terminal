@@ -275,7 +275,10 @@ def api_get_recommendations(
 ) -> Dict[str, Any]:
     sym_list = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
     try:
-        return recommendation_agent.run_basket_recommendations(force_refresh=False, custom_tickers=sym_list)
+        if sym_list:
+            res = recommendation_agent.run_basket_recommendations(force_refresh=False, custom_tickers=sym_list)
+            return {**res, "warming": False}
+        return recommendation_agent.get_cached_or_start(force_refresh=False)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -286,7 +289,10 @@ def api_run_recommendations(
 ) -> Dict[str, Any]:
     sym_list = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
     try:
-        return recommendation_agent.run_basket_recommendations(force_refresh=True, custom_tickers=sym_list)
+        if sym_list:
+            res = recommendation_agent.run_basket_recommendations(force_refresh=True, custom_tickers=sym_list)
+            return {**res, "warming": False}
+        return recommendation_agent.get_cached_or_start(force_refresh=True)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
