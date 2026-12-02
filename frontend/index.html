@@ -1221,12 +1221,15 @@
             </div>
           </div>
 
+          <!-- Pro Edge Analytics: Setup, Execution Grade & Psychology Breakdown -->
+          <div class="journal-pro-grid" id="journalProBreakdown"></div>
+
           <!-- Add Personal Trade to Joint Journal -->
           <div class="card" style="padding:16px 18px;margin-bottom:16px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
               <div>
                 <h3 style="font-size:14.5px;color:#fff;">Add My Trade to Joint Journal</h3>
-                <p class="muted" style="font-size:11.5px;">Auto-calculates 3:1 Take Profit from Entry &amp; SL, or pull live levels straight from Recommendation Agent.</p>
+                <p class="muted" style="font-size:11.5px;">Supports LONG &amp; SHORT, fees, Setup tags, Execution Grades (A+..F), Psychology tracking, and 3:1 auto-TP.</p>
               </div>
               <button class="ctrl-btn" id="btnJournalAutoFill" style="font-size:12px;">Auto-Fill Live 3:1 Levels</button>
             </div>
@@ -1236,6 +1239,13 @@
                 <input id="jAddSym" class="ctrl-input mono" value="AAPL" placeholder="AAPL" style="text-transform:uppercase;" />
               </label>
               <label>
+                <span>Direction</span>
+                <select id="jAddSide" class="ctrl-select" style="width:100%;">
+                  <option value="LONG" selected>LONG (Buy)</option>
+                  <option value="SHORT">SHORT (Sell)</option>
+                </select>
+              </label>
+              <label>
                 <span>Strategy Name</span>
                 <select id="jAddStrategy" class="ctrl-select" style="width:100%;">
                   <option value="Pre-Earnings Strategy">Pre-Earnings Strategy</option>
@@ -1243,6 +1253,41 @@
                   <option value="ACF 10-K Valuation">ACF 10-K Valuation</option>
                   <option value="Multi-Strategy Consensus">Multi-Strategy Consensus</option>
                   <option value="My Discretionary Setup">My Discretionary Setup</option>
+                </select>
+              </label>
+              <label>
+                <span>Setup Tag</span>
+                <select id="jAddSetup" class="ctrl-select" style="width:100%;">
+                  <option value="">-- Optional --</option>
+                  <option value="Breakout">Breakout</option>
+                  <option value="EMA20 Pullback">EMA20 Pullback</option>
+                  <option value="Earnings Momentum">Earnings Momentum</option>
+                  <option value="Support Bounce">Support Bounce</option>
+                  <option value="Gap &amp; Go">Gap &amp; Go</option>
+                  <option value="Mean Reversion">Mean Reversion</option>
+                </select>
+              </label>
+              <label>
+                <span>Execution Grade</span>
+                <select id="jAddGrade" class="ctrl-select" style="width:100%;">
+                  <option value="A+">A+ (Textbook)</option>
+                  <option value="A" selected>A (Clean)</option>
+                  <option value="B">B (Solid)</option>
+                  <option value="C">C (Okay)</option>
+                  <option value="D">D (Mistake)</option>
+                  <option value="F">F (Rule Break)</option>
+                </select>
+              </label>
+              <label>
+                <span>Psychology</span>
+                <select id="jAddEmotion" class="ctrl-select" style="width:100%;">
+                  <option value="Calm / Planned" selected>Calm / Planned</option>
+                  <option value="Disciplined">Disciplined</option>
+                  <option value="Confident">Confident</option>
+                  <option value="Hesitant">Hesitant</option>
+                  <option value="FOMO">FOMO</option>
+                  <option value="Revenge">Revenge</option>
+                  <option value="Greedy">Greedy</option>
                 </select>
               </label>
               <label>
@@ -1268,13 +1313,21 @@
                 <span>Shares</span>
                 <input id="jAddShares" type="number" step="0.01" value="5" class="ctrl-input mono" />
               </label>
+              <label>
+                <span>Fees / Comm ($)</span>
+                <input id="jAddFees" type="number" step="0.01" value="0" min="0" class="ctrl-input mono" />
+              </label>
               <label id="jAddExitWrap" style="opacity:0.55;">
                 <span>Exit Price ($ if Closed)</span>
                 <input id="jAddExit" type="number" step="0.01" class="ctrl-input mono" placeholder="Exit $" disabled />
               </label>
               <label style="grid-column:span 2;">
-                <span>Notes / Setup Reason</span>
+                <span>Thesis / Entry Notes</span>
                 <input id="jAddNotes" type="text" class="ctrl-input" placeholder="e.g. Breakout above EMA20 on volume, 3:1 target" />
+              </label>
+              <label style="grid-column:span 2;">
+                <span>Post-Trade Lessons (Review)</span>
+                <input id="jAddLessons" type="text" class="ctrl-input" placeholder="What went well / what to improve next time" />
               </label>
               <div style="display:flex;align-items:flex-end;">
                 <button class="ctrl-btn-primary" id="btnJournalAddTrade" style="width:100%;height:36px;">+ Add Trade to Journal</button>
@@ -1287,7 +1340,7 @@
             <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <h3>Joint Trade Log (Your Trades + Test 5K Agent Trades)</h3>
-                <p class="muted" style="font-size:12px;">Every trade recorded in PostgreSQL with trader attribution, strategy label, SL/TP 3:1 levels, and live outcome.</p>
+                <p class="muted" style="font-size:12px;">Click <strong>Edit</strong> on any trade to update prices, status, shares, fees, grade, psychology, or post-trade lessons.</p>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <div class="pill-group" id="journalRolePills">
@@ -1308,21 +1361,24 @@
                   <tr>
                     <th>Trader</th>
                     <th>Ticker</th>
-                    <th>Strategy</th>
+                    <th>Side</th>
+                    <th>Strategy / Setup</th>
                     <th>Status</th>
+                    <th>Grade / Psy</th>
                     <th class="num">Entry</th>
                     <th class="num">Live / Exit</th>
                     <th class="num">SL (-1R)</th>
                     <th class="num">TP (+3R)</th>
                     <th class="num">Shares</th>
+                    <th class="num">Fees</th>
                     <th class="num">P&amp;L ($)</th>
                     <th class="num">R / %</th>
-                    <th>Notes</th>
+                    <th>Thesis &amp; Lessons</th>
                     <th>Action</th>
                   </tr>
                 </thead>
                 <tbody id="journalTradesBody">
-                  <tr><td colspan="13" class="empty-state">Loading Joint Journal...</td></tr>
+                  <tr><td colspan="16" class="empty-state">Loading Joint Journal...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1461,6 +1517,140 @@
         <div class="modal-footer">
           <button type="button" class="ctrl-btn" id="btnCancelJournal">Cancel</button>
           <button type="submit" class="ctrl-btn-primary">Save Journal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Joint Journal Pro Edit Modal -->
+  <div class="modal-backdrop hidden" id="jointEditModalBackdrop">
+    <div class="modal journal-edit-modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="jEditTitle">Edit Trade #—</h2>
+          <p class="muted" id="jEditSub">Update execution numbers, R:R levels, status, grade, psychology &amp; post-trade review</p>
+        </div>
+        <button type="button" class="icon-btn-subtle" id="btnCloseJointEdit">✕</button>
+      </div>
+      <form id="jointEditForm" class="modal-body">
+        <input type="hidden" id="jEditId" />
+        <input type="hidden" id="jEditRole" />
+        <div class="journal-edit-banner hidden" id="jEditAgentNotice">
+          <strong>AGENT TRADE REVIEW MODE:</strong> Numeric price/shares stay locked to Test 5K Agent market execution, while Setup Tag, Grade, Psychology, Thesis &amp; Lessons can be annotated.
+        </div>
+        <div class="journal-edit-grid">
+          <label>
+            <span>Ticker</span>
+            <input id="jEditSym" class="ctrl-input mono" style="text-transform:uppercase;" required />
+          </label>
+          <label>
+            <span>Direction</span>
+            <select id="jEditSide" class="ctrl-select">
+              <option value="LONG">LONG</option>
+              <option value="SHORT">SHORT</option>
+            </select>
+          </label>
+          <label>
+            <span>Strategy</span>
+            <select id="jEditStrategy" class="ctrl-select">
+              <option value="Pre-Earnings Strategy">Pre-Earnings Strategy</option>
+              <option value="Bullish Ideas Lab">Bullish Ideas Lab</option>
+              <option value="ACF 10-K Valuation">ACF 10-K Valuation</option>
+              <option value="Multi-Strategy Consensus">Multi-Strategy Consensus</option>
+              <option value="My Discretionary Setup">My Discretionary Setup</option>
+              <option value="Custom Strategy">Custom Strategy</option>
+            </select>
+          </label>
+          <label>
+            <span>Status</span>
+            <select id="jEditStatus" class="ctrl-select">
+              <option value="OPEN">OPEN</option>
+              <option value="CLOSED_MANUAL">CLOSED (Manual)</option>
+              <option value="CLOSED_TP">CLOSED (TP +3R)</option>
+              <option value="CLOSED_SL">CLOSED (SL -1R)</option>
+            </select>
+          </label>
+          <label>
+            <span>Entry Price ($)</span>
+            <input id="jEditEntry" type="number" step="0.01" class="ctrl-input mono" required />
+          </label>
+          <label>
+            <span>Stop Loss (-1R $)</span>
+            <input id="jEditSl" type="number" step="0.01" class="ctrl-input mono" required />
+          </label>
+          <label>
+            <span style="display:flex;justify-content:space-between;align-items:center;">Take Profit ($) <button type="button" class="link-btn-mini" id="btnJointEditRecalcTp">3:1 TP</button></span>
+            <input id="jEditTp" type="number" step="0.01" class="ctrl-input mono" required />
+          </label>
+          <label>
+            <span>Exit Price ($)</span>
+            <input id="jEditExit" type="number" step="0.01" class="ctrl-input mono" placeholder="Required if closed" />
+          </label>
+          <label>
+            <span>Shares</span>
+            <input id="jEditShares" type="number" step="0.0001" class="ctrl-input mono" required />
+          </label>
+          <label>
+            <span>Fees / Comm ($)</span>
+            <input id="jEditFees" type="number" step="0.01" min="0" class="ctrl-input mono" value="0" />
+          </label>
+          <label>
+            <span>Setup Tag</span>
+            <input id="jEditSetup" type="text" class="ctrl-input" placeholder="e.g. Breakout, EMA20 Pullback" list="jSetupSuggestions" />
+            <datalist id="jSetupSuggestions">
+              <option value="Breakout"></option>
+              <option value="EMA20 Pullback"></option>
+              <option value="Earnings Momentum"></option>
+              <option value="Support Bounce"></option>
+              <option value="Gap & Go"></option>
+              <option value="Mean Reversion"></option>
+            </datalist>
+          </label>
+          <label>
+            <span>Execution Grade</span>
+            <select id="jEditGrade" class="ctrl-select">
+              <option value="">-- Unrated --</option>
+              <option value="A+">A+ (Textbook)</option>
+              <option value="A">A (Clean)</option>
+              <option value="B">B (Solid)</option>
+              <option value="C">C (Okay)</option>
+              <option value="D">D (Mistake)</option>
+              <option value="F">F (Rule Break)</option>
+            </select>
+          </label>
+          <label>
+            <span>Psychology / Emotion</span>
+            <select id="jEditEmotion" class="ctrl-select">
+              <option value="">-- Unspecified --</option>
+              <option value="Calm / Planned">Calm / Planned</option>
+              <option value="Disciplined">Disciplined</option>
+              <option value="Confident">Confident</option>
+              <option value="Hesitant">Hesitant</option>
+              <option value="FOMO">FOMO</option>
+              <option value="Revenge">Revenge</option>
+              <option value="Greedy">Greedy</option>
+            </select>
+          </label>
+          <label>
+            <span>Opened Date / Time</span>
+            <input id="jEditOpenedAt" type="text" class="ctrl-input mono" placeholder="YYYY-MM-DD HH:MM UTC" />
+          </label>
+        </div>
+
+        <div class="journal-edit-preview mono" id="jEditPreview"></div>
+
+        <label style="display:block;margin-top:10px;">
+          <span>Thesis / Execution Notes</span>
+          <textarea id="jEditNotes" rows="2" class="textarea-input" placeholder="Setup thesis, catalysts, invalidation trigger..."></textarea>
+        </label>
+        <label style="display:block;margin-top:10px;">
+          <span>Post-Trade Lessons &amp; Mistakes Review</span>
+          <textarea id="jEditLessons" rows="2" class="textarea-input" placeholder="What went well? Did I obey stop/size rules? What changes next time?"></textarea>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="ctrl-btn" id="btnCancelJointEdit">Cancel</button>
+          <button type="submit" class="ctrl-btn-primary" id="btnSaveJointEdit">Save Trade Changes</button>
         </div>
       </form>
     </div>

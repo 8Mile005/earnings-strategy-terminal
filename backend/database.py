@@ -242,6 +242,12 @@ def init_db() -> None:
                 exit_reason TEXT,
                 trader_role TEXT NOT NULL DEFAULT 'AGENT',
                 notes TEXT,
+                side TEXT NOT NULL DEFAULT 'LONG',
+                setup_tag TEXT,
+                execution_grade TEXT,
+                emotion_tag TEXT,
+                fees {float_t} NOT NULL DEFAULT 0.0,
+                lessons TEXT,
                 opened_at TEXT NOT NULL,
                 closed_at TEXT,
                 last_checked_at TEXT
@@ -252,12 +258,30 @@ def init_db() -> None:
         if is_postgres():
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS trader_role TEXT NOT NULL DEFAULT 'AGENT'")
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS notes TEXT")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS side TEXT NOT NULL DEFAULT 'LONG'")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS setup_tag TEXT")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS execution_grade TEXT")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS emotion_tag TEXT")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS fees {float_t} NOT NULL DEFAULT 0.0")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS lessons TEXT")
         else:
             cols = {r["name"] for r in _exec(conn, "PRAGMA table_info(test5k_trades)").fetchall()}
             if "trader_role" not in cols:
                 _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN trader_role TEXT NOT NULL DEFAULT 'AGENT'")
             if "notes" not in cols:
                 _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN notes TEXT")
+            if "side" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN side TEXT NOT NULL DEFAULT 'LONG'")
+            if "setup_tag" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN setup_tag TEXT")
+            if "execution_grade" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN execution_grade TEXT")
+            if "emotion_tag" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN emotion_tag TEXT")
+            if "fees" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN fees {float_t} NOT NULL DEFAULT 0.0")
+            if "lessons" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN lessons TEXT")
 
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_status ON test5k_trades(status)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_strategy ON test5k_trades(strategy_name)")
@@ -694,30 +718,83 @@ def reset_test5k_account(starting_balance: float = 5000.0, max_positions: int = 
     return get_test5k_account()
 
 
+def _compute_trade_metrics(
+    side: str,
+    entry: float,
+    sl: float,
+    tp: float,
+    shares: float,
+    fees: float,
+    status: str,
+    exit_px: Optional[float],
+    cur_px: Optional[float],
+) -> Dict[str, Any]:
+    """Compute directional P&L, % return, R-multiple, and planned R:R for LONG or SHORT."""
+    is_short = (side or "LONG").upper() == "SHORT"
+    direction = -1.0 if is_short else 1.0
+    risk_ps = max(0.01, (sl - entry) if is_short else (entry - sl))
+    reward_ps = max(0.0, (entry - tp) if is_short else (tp - entry))
+    rr = round(reward_ps / risk_ps, 2)
+    alloc = round(entry * shares, 2)
+    risk_amt = round(risk_ps * shares, 2)
+    tp_amt = round(reward_ps * shares, 2)
+    fee_val = round(max(0.0, float(fees or 0.0)), 2)
+
+    if status != "OPEN" and exit_px is not None:
+        gross = (exit_px - entry) * direction * shares
+        realized = round(gross - fee_val, 2)
+        ret_pct = round((((exit_px - entry) * direction) / entry) * 100.0, 2) if entry > 0 else 0.0
+        r_mult = round(((exit_px - entry) * direction) / risk_ps, 2)
+        unreal = 0.0
+        eff_cur = round(exit_px, 2)
+    else:
+        eff_cur = round(float(cur_px if cur_px is not None else entry), 2)
+        gross_u = (eff_cur - entry) * direction * shares
+        unreal = round(gross_u - fee_val, 2)
+        realized = None
+        ret_pct = None
+        r_mult = None
+
+    return {
+        "allocated_capital": alloc,
+        "risk_amount": risk_amt,
+        "target_profit_amount": tp_amt,
+        "rr_ratio": rr,
+        "current_price": eff_cur,
+        "unrealized_pnl": unreal,
+        "realized_pnl": realized,
+        "return_pct": ret_pct,
+        "r_multiple": r_mult,
+        "fees": fee_val,
+    }
+
+
 def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
     """Insert an AGENT or USER trade; deduct cash_balance only for AGENT demo wallet."""
     now_iso = utc_now_iso()
     role = (trade.get("trader_role") or "AGENT").upper()
+    side = (trade.get("side") or "LONG").upper()
     init_status = trade.get("status") or "OPEN"
     entry = round(float(trade["entry_price"]), 2)
     sl = round(float(trade["stop_loss"]), 2)
     tp = round(float(trade["take_profit"]), 2)
     shares = round(float(trade["shares"]), 4)
-    alloc = round(float(trade.get("allocated_capital") or (shares * entry)), 2)
-
+    fees = round(float(trade.get("fees") or 0.0), 2)
     exit_px = round(float(trade["exit_price"]), 2) if (init_status != "OPEN" and trade.get("exit_price") is not None) else None
-    realized = None
-    ret_pct = None
-    r_mult = None
-    closed_at = None
-    cur_px = round(float(trade.get("current_price") or entry), 2)
-    if init_status != "OPEN" and exit_px is not None:
-        realized = round((exit_px - entry) * shares, 2)
-        ret_pct = round(((exit_px - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
-        risk_ps = max(0.01, entry - sl)
-        r_mult = round((exit_px - entry) / risk_ps, 2)
-        closed_at = trade.get("closed_at") or now_iso
-        cur_px = exit_px
+
+    m = _compute_trade_metrics(
+        side=side,
+        entry=entry,
+        sl=sl,
+        tp=tp,
+        shares=shares,
+        fees=fees,
+        status=init_status,
+        exit_px=exit_px,
+        cur_px=trade.get("current_price") or entry,
+    )
+    alloc = round(float(trade.get("allocated_capital") or m["allocated_capital"]), 2)
+    closed_at = (trade.get("closed_at") or now_iso) if (init_status != "OPEN" and exit_px is not None) else None
 
     with get_conn() as conn:
         if role == "AGENT":
@@ -739,8 +816,9 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 entry_price, stop_loss, take_profit, shares, allocated_capital,
                 risk_amount, target_profit_amount, rr_ratio, current_price, unrealized_pnl,
                 status, exit_price, realized_pnl, return_pct, r_multiple, exit_reason,
-                trader_role, notes, opened_at, closed_at, last_checked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                trader_role, notes, side, setup_tag, execution_grade, emotion_tag, fees, lessons,
+                opened_at, closed_at, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """,
             (
@@ -755,19 +833,25 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 tp,
                 shares,
                 alloc,
-                round(float(trade["risk_amount"]), 2),
-                round(float(trade["target_profit_amount"]), 2),
-                round(float(trade.get("rr_ratio", 3.0)), 2),
-                cur_px,
-                0.0,
+                round(float(trade.get("risk_amount") or m["risk_amount"]), 2),
+                round(float(trade.get("target_profit_amount") or m["target_profit_amount"]), 2),
+                round(float(trade.get("rr_ratio") or m["rr_ratio"]), 2),
+                m["current_price"],
+                m["unrealized_pnl"],
                 init_status,
                 exit_px,
-                realized,
-                ret_pct,
-                r_mult,
+                m["realized_pnl"],
+                m["return_pct"],
+                m["r_multiple"],
                 trade.get("exit_reason"),
                 role,
                 trade.get("notes"),
+                side,
+                trade.get("setup_tag"),
+                trade.get("execution_grade"),
+                trade.get("emotion_tag"),
+                m["fees"],
+                trade.get("lessons"),
                 trade.get("opened_at") or now_iso,
                 closed_at,
                 now_iso,
@@ -782,11 +866,14 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
 def update_open_test5k_mark_to_market(trade_id: int, current_price: float) -> None:
     now_iso = utc_now_iso()
     with get_conn() as conn:
-        row = _exec(conn, "SELECT entry_price, shares, status FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        row = _exec(conn, "SELECT entry_price, shares, status, side, fees FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
         if not row or row["status"] != "OPEN":
             return
         cur_p = round(float(current_price), 2)
-        unreal = round((cur_p - float(row["entry_price"])) * float(row["shares"]), 2)
+        side = (row["side"] or "LONG").upper()
+        direction = -1.0 if side == "SHORT" else 1.0
+        fees = float(row["fees"] or 0.0)
+        unreal = round(((cur_p - float(row["entry_price"])) * direction * float(row["shares"])) - fees, 2)
         _exec(
             conn,
             "UPDATE test5k_trades SET current_price = ?, unrealized_pnl = ?, last_checked_at = ? WHERE id = ?",
@@ -808,25 +895,27 @@ def close_test5k_trade(
         if not row or row["status"] != "OPEN":
             return dict(row) if row else None
 
+        side = (row["side"] or "LONG").upper()
         entry = float(row["entry_price"])
         sl = float(row["stop_loss"])
+        tp = float(row["take_profit"])
         shares = float(row["shares"])
-        alloc = float(row["allocated_capital"])
+        fees = float(row["fees"] or 0.0)
         ex_px = round(float(exit_price), 2)
-        proceeds = round(shares * ex_px, 2)
-        realized = round(proceeds - alloc, 2)
-        ret_pct = round(((ex_px - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
-        risk_ps = max(0.01, entry - sl)
-        r_mult = round((ex_px - entry) / risk_ps, 2)
+        m = _compute_trade_metrics(
+            side=side, entry=entry, sl=sl, tp=tp, shares=shares, fees=fees,
+            status=status, exit_px=ex_px, cur_px=ex_px,
+        )
 
-        role = (row.get("trader_role") or "AGENT").upper() if hasattr(row, "get") else (row["trader_role"] or "AGENT").upper()
+        role = (row["trader_role"] or "AGENT").upper()
         if role == "AGENT":
             acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
             cash = float(acc["cash_balance"]) if acc else 0.0
+            proceeds = round(float(row["allocated_capital"]) + (m["realized_pnl"] or 0.0), 2)
             _exec(
                 conn,
                 "UPDATE test5k_account SET cash_balance = ?, updated_at = ? WHERE id = 1",
-                (round(cash + proceeds, 2), now_iso),
+                (round(max(0.0, cash + proceeds), 2), now_iso),
             )
         _exec(
             conn,
@@ -837,10 +926,106 @@ def close_test5k_trade(
                 closed_at = ?, last_checked_at = ?
             WHERE id = ?
             """,
-            (status, ex_px, ex_px, realized, ret_pct, r_mult, exit_reason, close_ts, now_iso, trade_id),
+            (status, ex_px, ex_px, m["realized_pnl"], m["return_pct"], m["r_multiple"], exit_reason, close_ts, now_iso, trade_id),
         )
         updated = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
         return dict(updated)
+
+
+def update_joint_journal_trade(trade_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Edit trade fields for USER entries, or add pro journal review notes/grades on AGENT entries."""
+    now_iso = utc_now_iso()
+    with get_conn() as conn:
+        row = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        if not row:
+            return None
+        cur = dict(row)
+        role = (cur.get("trader_role") or "AGENT").upper()
+
+        setup_tag = updates["setup_tag"] if "setup_tag" in updates else cur.get("setup_tag")
+        exec_grade = updates["execution_grade"] if "execution_grade" in updates else cur.get("execution_grade")
+        emotion_tag = updates["emotion_tag"] if "emotion_tag" in updates else cur.get("emotion_tag")
+        notes = updates["notes"] if "notes" in updates else cur.get("notes")
+        lessons = updates["lessons"] if "lessons" in updates else cur.get("lessons")
+
+        if role != "USER":
+            _exec(
+                conn,
+                """
+                UPDATE test5k_trades
+                SET setup_tag = ?, execution_grade = ?, emotion_tag = ?, notes = ?, lessons = ?, last_checked_at = ?
+                WHERE id = ?
+                """,
+                (setup_tag, exec_grade, emotion_tag, notes, lessons, now_iso, trade_id),
+            )
+            saved = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+            return dict(saved)
+
+        ticker = (updates.get("ticker") or cur["ticker"]).strip().upper()
+        strategy_name = (updates.get("strategy_name") or cur["strategy_name"]).strip()
+        side = (updates.get("side") or cur.get("side") or "LONG").upper()
+        if side not in ("LONG", "SHORT"):
+            side = "LONG"
+        entry = round(float(updates["entry_price"] if updates.get("entry_price") is not None else cur["entry_price"]), 2)
+        sl = round(float(updates["stop_loss"] if updates.get("stop_loss") is not None else cur["stop_loss"]), 2)
+        tp = round(float(updates["take_profit"] if updates.get("take_profit") is not None else cur["take_profit"]), 2)
+        shares = round(float(updates["shares"] if updates.get("shares") is not None else cur["shares"]), 4)
+        fees = round(max(0.0, float(updates["fees"] if updates.get("fees") is not None else (cur.get("fees") or 0.0))), 2)
+
+        if entry <= 0 or shares <= 0 or sl <= 0:
+            raise ValueError("Ticker, Entry (>0), Stop Loss (>0), and Shares (>0) are required.")
+        if side == "LONG" and sl >= entry:
+            raise ValueError("For LONG trades, Stop Loss must be below Entry price.")
+        if side == "SHORT" and sl <= entry:
+            raise ValueError("For SHORT trades, Stop Loss must be above Entry price.")
+
+        raw_status = (updates.get("status") or cur["status"]).upper()
+        raw_exit = updates.get("exit_price") if "exit_price" in updates else cur.get("exit_price")
+        exit_px = round(float(raw_exit), 2) if (raw_status != "OPEN" and raw_exit is not None and float(raw_exit) > 0) else None
+        if raw_status != "OPEN" and exit_px is None:
+            raise ValueError("Exit Price is required for a CLOSED trade.")
+        if raw_status == "CLOSED":
+            if (side == "LONG" and exit_px >= tp) or (side == "SHORT" and exit_px <= tp):
+                raw_status = "CLOSED_TP"
+            elif (side == "LONG" and exit_px <= sl) or (side == "SHORT" and exit_px >= sl):
+                raw_status = "CLOSED_SL"
+            else:
+                raw_status = "CLOSED_MANUAL"
+        elif raw_status not in ("OPEN", "CLOSED_TP", "CLOSED_SL", "CLOSED_MANUAL"):
+            raw_status = "OPEN"
+
+        opened_at = updates.get("opened_at") or cur["opened_at"]
+        closed_at = (updates.get("closed_at") or cur.get("closed_at") or now_iso) if raw_status != "OPEN" else None
+        m = _compute_trade_metrics(
+            side=side, entry=entry, sl=sl, tp=tp, shares=shares, fees=fees,
+            status=raw_status, exit_px=exit_px, cur_px=cur.get("current_price") or entry,
+        )
+
+        _exec(
+            conn,
+            """
+            UPDATE test5k_trades
+            SET ticker = ?, company_name = ?, strategy_name = ?, side = ?,
+                entry_price = ?, stop_loss = ?, take_profit = ?, shares = ?,
+                allocated_capital = ?, risk_amount = ?, target_profit_amount = ?, rr_ratio = ?,
+                current_price = ?, unrealized_pnl = ?, status = ?, exit_price = ?,
+                realized_pnl = ?, return_pct = ?, r_multiple = ?,
+                setup_tag = ?, execution_grade = ?, emotion_tag = ?, fees = ?,
+                notes = ?, lessons = ?, opened_at = ?, closed_at = ?, last_checked_at = ?
+            WHERE id = ?
+            """,
+            (
+                ticker, ticker, strategy_name, side,
+                entry, sl, tp, shares,
+                m["allocated_capital"], m["risk_amount"], m["target_profit_amount"], m["rr_ratio"],
+                m["current_price"], m["unrealized_pnl"], raw_status, exit_px,
+                m["realized_pnl"], m["return_pct"], m["r_multiple"],
+                setup_tag, exec_grade, emotion_tag, fees,
+                notes, lessons, opened_at, closed_at, now_iso, trade_id,
+            ),
+        )
+        saved = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        return dict(saved)
 
 
 def delete_user_journal_trade(trade_id: int) -> bool:

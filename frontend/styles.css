@@ -1333,10 +1333,48 @@ body {
 .badge-trader-you { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.42); font-weight: 700; }
 .badge-trader-agent { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.36); font-weight: 700; }
 
+/* Pro Trader Journal Extensions */
+.journal-pro-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.journal-pro-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.journal-pro-card h4 { font-size: 13px; color: #fff; margin: 0; }
+.journal-pro-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.1); font-size: 11.5px;
+}
+
+.badge-side-long { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.32); }
+.badge-side-short { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.32); }
+.badge-grade-a { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+.badge-grade-b { background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35); }
+.badge-grade-c { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+.badge-grade-bad { background: rgba(244, 63, 94, 0.2); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+.badge-psy-good { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.28); }
+.badge-psy-warn { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.3); }
+.badge-psy-bad { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.32); }
+
+.journal-edit-modal { max-width: 780px; width: 95vw; max-height: 92vh; overflow-y: auto; }
+.journal-edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.journal-edit-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-muted); }
+.journal-edit-grid input:disabled, .journal-edit-grid select:disabled { opacity: 0.52; cursor: not-allowed; }
+.journal-edit-banner {
+  background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.32);
+  color: #bfdbfe; padding: 9px 12px; border-radius: 10px; font-size: 11.5px; margin-bottom: 12px;
+}
+.journal-edit-preview {
+  margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 12px;
+  background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.link-btn-mini {
+  background: rgba(59, 130, 246, 0.18); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 5px; font-size: 10px; padding: 1px 6px; cursor: pointer;
+}
+.link-btn-mini:hover { background: rgba(59, 130, 246, 0.3); }
+
 @media (max-width: 1160px) {
   .kpi-row { grid-template-columns: repeat(2, 1fr); }
-  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid, .t5k-bento-top, .t5k-bento-bottom, .journal-charts-grid { grid-template-columns: 1fr; }
-  .journal-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bento-grid, .analytics-extremes-grid, .bullish-split-grid, .rec-hero-grid, .rec-pillars-grid, .t5k-bento-top, .t5k-bento-bottom, .journal-charts-grid, .journal-pro-grid { grid-template-columns: 1fr; }
+  .journal-form-grid, .journal-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 780px) {
   .sidebar { display: none; }

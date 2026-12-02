@@ -2726,7 +2726,9 @@ function renderCohortChartSvg(containerId, cohort, accentColor, metric) {
     const showLbl = series.length <= 12 || idx === 0 || idx === series.length - 1 || idx % Math.ceil(series.length / 8) === 0;
     if (p.seq > 0) {
       const nodeCol = (isR ? p.r_val : p.trade_pnl) >= 0 ? "#10b981" : "#f43f5e";
-      svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4" fill="#0b111e" stroke="${nodeCol}" stroke-width="2.2"><title>#${p.seq} ${p.ticker} (${p.strategy_name}): ${isR ? `${p.r_val}R (Cum ${p.r_cum}R)` : `$${p.trade_pnl} (Cum $${p.cum_pnl})`}</title></circle>`;
+      const sideTxt = p.side ? `${p.side} ` : "";
+      const grdTxt = p.execution_grade ? ` [${p.execution_grade}]` : "";
+      svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4" fill="#0b111e" stroke="${nodeCol}" stroke-width="2.2"><title>#${p.seq} ${sideTxt}${p.ticker}${grdTxt} (${p.strategy_name}): ${isR ? `${p.r_val}R (Cum ${p.r_cum}R)` : `$${p.trade_pnl} (Cum $${p.cum_pnl})`}</title></circle>`;
     }
     if (showLbl) {
       svg += `<text x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="#94a3b8">${p.label}</text>`;
@@ -2736,57 +2738,147 @@ function renderCohortChartSvg(containerId, cohort, accentColor, metric) {
   box.innerHTML = svg;
 }
 
+function escHtml(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatPfValue(c) {
+  if (c?.profit_factor !== null && c?.profit_factor !== undefined) return Number(c.profit_factor).toFixed(2);
+  if ((c?.gross_win || 0) > 0 && (c?.gross_loss || 0) === 0) return "∞";
+  return "—";
+}
+
+function calc3to1Tp(entry, sl, side) {
+  if (!(entry > 0) || !(sl > 0)) return null;
+  if (side === "SHORT" && sl > entry) return Math.max(0.01, entry - 3.0 * (sl - entry));
+  if (side !== "SHORT" && entry > sl) return entry + 3.0 * (entry - sl);
+  return null;
+}
+
+function gradeBadgeHtml(grade) {
+  if (!grade) return `<span class="muted" style="font-size:10.5px;">—</span>`;
+  const g = grade.toUpperCase();
+  const cls = g.startsWith("A") ? "badge-grade-a" : g === "B" ? "badge-grade-b" : g === "C" ? "badge-grade-c" : "badge-grade-bad";
+  return `<span class="badge ${cls}">${escHtml(g)}</span>`;
+}
+
+function psyBadgeHtml(emotion) {
+  if (!emotion) return "";
+  const low = emotion.toLowerCase();
+  const cls =
+    low.includes("fomo") || low.includes("revenge") || low.includes("greedy")
+      ? "badge-psy-bad"
+      : low.includes("hesitant")
+      ? "badge-psy-warn"
+      : "badge-psy-good";
+  return `<span class="badge ${cls}" style="font-size:10px;">${escHtml(emotion)}</span>`;
+}
+
+function renderProBreakdownCard(title, subtitle, items) {
+  const rowsHtml =
+    items && items.length
+      ? items
+          .slice(0, 6)
+          .map((item) => {
+            const p = Number(item.total_pnl || 0);
+            const wrTxt = item.win_rate_pct !== null && item.win_rate_pct !== undefined ? `${item.win_rate_pct}% WR` : `${item.trades_count}tr`;
+            return `
+              <div class="journal-pro-row">
+                <div style="min-width:0;">
+                  <strong style="color:#e2e8f0;">${escHtml(item.tag)}</strong>
+                  <span class="muted mono" style="font-size:10.5px;margin-left:6px;">${item.trades_count}tr · ${wrTxt}</span>
+                </div>
+                <span class="mono ${p >= 0 ? "text-emerald" : "text-rose"}" style="font-weight:700;white-space:nowrap;">${p >= 0 ? "+" : "-"}$${Math.abs(p).toFixed(2)}</span>
+              </div>`;
+          })
+          .join("")
+      : `<div class="muted" style="font-size:11.5px;padding:8px 0;">No tagged trades yet — tag or edit trades below.</div>`;
+
+  return `
+    <div class="card journal-pro-card">
+      <div>
+        <h4>${title}</h4>
+        <div class="muted" style="font-size:11px;margin-top:2px;">${subtitle}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">${rowsHtml}</div>
+    </div>`;
+}
+
 function renderJointJournalKpis(data) {
   const u = data?.user || {};
   const a = data?.agent || {};
   const uSign = (u.total_pnl || 0) >= 0 ? "+" : "-";
   const aSign = (a.total_pnl || 0) >= 0 ? "+" : "-";
+  const uExpSign = (u.expectancy_usd || 0) >= 0 ? "+" : "-";
+  const aExpSign = (a.expectancy_usd || 0) >= 0 ? "+" : "-";
+  const uPf = formatPfValue(u);
+  const aPf = formatPfValue(a);
   document.getElementById("journalKpiRow").innerHTML = `
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>My Total P&amp;L (YOU)</span>
+        <span>My Net P&amp;L &amp; Expectancy (YOU)</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
       </div>
       <div class="kpi-mid">
         <span class="kpi-num ${(u.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose"}">${uSign}$${Math.abs(u.total_pnl || 0).toFixed(2)}</span>
         <span class="delta-pill ${(u.total_pnl || 0) >= 0 ? "pos" : "neg"}">${u.total_r >= 0 ? "+" : ""}${u.total_r || 0}R</span>
       </div>
-      <div class="kpi-sub">${u.trades_count || 0} trades (${u.open_count || 0} open · ${u.closed_count || 0} closed)</div>
+      <div class="kpi-sub">Exp: ${uExpSign}$${Math.abs(u.expectancy_usd || 0).toFixed(2)}/tr (${u.expectancy_r >= 0 ? "+" : ""}${u.expectancy_r || 0}R) · Fees $${Number(u.total_fees || 0).toFixed(2)}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>Test 5K Agent P&amp;L</span>
+        <span>Test 5K Agent P&amp;L &amp; Expectancy</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
       </div>
       <div class="kpi-mid">
         <span class="kpi-num ${(a.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose"}">${aSign}$${Math.abs(a.total_pnl || 0).toFixed(2)}</span>
         <span class="delta-pill ${(a.total_pnl || 0) >= 0 ? "pos" : "neg"}">${a.total_r >= 0 ? "+" : ""}${a.total_r || 0}R</span>
       </div>
-      <div class="kpi-sub">${a.trades_count || 0} trades (${a.open_count || 0} open · ${a.closed_count || 0} closed)</div>
+      <div class="kpi-sub">Exp: ${aExpSign}$${Math.abs(a.expectancy_usd || 0).toFixed(2)}/tr · MaxDD -$${Number(a.max_drawdown_usd || 0).toFixed(2)} (${a.max_drawdown_pct || 0}%)</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>My Win Rate &amp; Avg R</span>
+        <span>My Profit Factor &amp; Avg Win / Loss</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
       </div>
       <div class="kpi-mid">
-        <span class="kpi-num">${u.win_rate_pct !== null && u.win_rate_pct !== undefined ? `${u.win_rate_pct}%` : "Live"}</span>
-        <span class="delta-pill blue">${u.avg_r >= 0 ? "+" : ""}${u.avg_r || 0}R avg</span>
+        <span class="kpi-num">PF ${uPf}</span>
+        <span class="delta-pill blue">${u.win_rate_pct !== null && u.win_rate_pct !== undefined ? `${u.win_rate_pct}% WR` : `${u.avg_r >= 0 ? "+" : ""}${u.avg_r || 0}R`}</span>
       </div>
-      <div class="kpi-sub">Best strategy: ${u.best_strategy || "Log trades below"}</div>
+      <div class="kpi-sub">Avg W $${Number(u.avg_win_usd || 0).toFixed(0)} vs Avg L -$${Number(u.avg_loss_usd || 0).toFixed(0)} · MaxDD -$${Number(u.max_drawdown_usd || 0).toFixed(2)}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>Agent Win Rate &amp; Leader</span>
+        <span>Leader vs Agent Profit Factor</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
       </div>
       <div class="kpi-mid">
         <span class="kpi-num">${data?.leader || "TIED"}</span>
-        <span class="delta-pill pos">${a.win_rate_pct !== null && a.win_rate_pct !== undefined ? `${a.win_rate_pct}% WR` : `${a.avg_r >= 0 ? "+" : ""}${a.avg_r || 0}R`}</span>
+        <span class="delta-pill pos">PF ${aPf} · ${a.win_rate_pct !== null && a.win_rate_pct !== undefined ? `${a.win_rate_pct}%` : "Live"}</span>
       </div>
-      <div class="kpi-sub">Agent best: ${a.best_strategy || "Pending"}</div>
+      <div class="kpi-sub">Best Agent: ${a.best_strategy || "Pending"} · Avg W ${a.avg_win_r >= 0 ? "+" : ""}${a.avg_win_r || 0}R</div>
     </div>
   `;
+}
+
+function mergeBreakdown(userList, agentList) {
+  const map = new Map();
+  [...(userList || []), ...(agentList || [])].forEach((row) => {
+    const cur = map.get(row.tag) || { tag: row.tag, trades_count: 0, closed_count: 0, wins: 0, losses: 0, total_pnl: 0 };
+    cur.trades_count += row.trades_count || 0;
+    cur.closed_count += row.closed_count || 0;
+    cur.wins += row.wins || 0;
+    cur.losses += row.losses || 0;
+    cur.total_pnl = Number((cur.total_pnl + Number(row.total_pnl || 0)).toFixed(2));
+    cur.win_rate_pct = cur.closed_count ? Number(((cur.wins / cur.closed_count) * 100).toFixed(1)) : null;
+    map.set(row.tag, cur);
+  });
+  return Array.from(map.values()).sort((x, y) => y.total_pnl - x.total_pnl);
 }
 
 function renderJointJournal(data) {
@@ -2797,8 +2889,10 @@ function renderJointJournal(data) {
   const isR = state.journalMetric === "r";
 
   document.getElementById("navJournalBadge").textContent = `${(u.trades_count || 0) + (a.trades_count || 0)} · 2C`;
-  document.getElementById("jUserChartStat").textContent = `${u.trades_count || 0} trades · ${u.wins || 0}W/${u.losses || 0}L`;
-  document.getElementById("jAgentChartStat").textContent = `${a.trades_count || 0} trades · ${a.wins || 0}W/${a.losses || 0}L`;
+  document.getElementById("jUserChartStat").textContent = `${u.trades_count || 0} trades · ${u.wins || 0}W/${u.losses || 0}L · PF ${formatPfValue(u)}`;
+  document.getElementById("jAgentChartStat").textContent = `${a.trades_count || 0} trades · ${a.wins || 0}W/${a.losses || 0}L · PF ${formatPfValue(a)}`;
+  document.getElementById("jUserChartSub").textContent = `Exp ${u.expectancy_r >= 0 ? "+" : ""}${u.expectancy_r || 0}R · MaxDD -$${Number(u.max_drawdown_usd || 0).toFixed(2)} (${u.max_drawdown_pct || 0}%)`;
+  document.getElementById("jAgentChartSub").textContent = `Exp ${a.expectancy_r >= 0 ? "+" : ""}${a.expectancy_r || 0}R · MaxDD -$${Number(a.max_drawdown_usd || 0).toFixed(2)} (${a.max_drawdown_pct || 0}%)`;
 
   const uTotEl = document.getElementById("jUserChartTotal");
   uTotEl.textContent = isR ? `${u.total_r >= 0 ? "+" : ""}${u.total_r || 0}R` : `${(u.total_pnl || 0) >= 0 ? "+" : "-"}$${Math.abs(u.total_pnl || 0).toFixed(2)}`;
@@ -2811,6 +2905,17 @@ function renderJointJournal(data) {
   renderCohortChartSvg("journalUserChart", u, "#8b5cf6", state.journalMetric);
   renderCohortChartSvg("journalAgentChart", a, "#10b981", state.journalMetric);
 
+  // Pro Edge Breakdown (Filtered by current role pill or merged)
+  const useU = state.journalRole === "ALL" || state.journalRole === "USER";
+  const useA = state.journalRole === "ALL" || state.journalRole === "AGENT";
+  const setups = mergeBreakdown(useU ? u.setup_breakdown : [], useA ? a.setup_breakdown : []);
+  const grades = mergeBreakdown(useU ? u.grade_breakdown : [], useA ? a.grade_breakdown : []);
+  const emotions = mergeBreakdown(useU ? u.emotion_breakdown : [], useA ? a.emotion_breakdown : []);
+  document.getElementById("journalProBreakdown").innerHTML =
+    renderProBreakdownCard("Setup Edge Breakdown", "Net P&L & Win Rate by tagged setup pattern", setups) +
+    renderProBreakdownCard("Execution Grade Quality (A+ to F)", "Do A+/A executions actually print your profits?", grades) +
+    renderProBreakdownCard("Psychology & Discipline Impact", "Spotting FOMO / Revenge leaks vs Calm discipline", emotions);
+
   // Unified Table
   let rows = data.trades || [];
   if (state.journalRole !== "ALL") rows = rows.filter((r) => r.trader_role === state.journalRole);
@@ -2819,7 +2924,7 @@ function renderJointJournal(data) {
 
   const tbody = document.getElementById("journalTradesBody");
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No trades matching current filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="16" class="empty-state">No trades matching current filter.</td></tr>`;
     return;
   }
 
@@ -2827,10 +2932,12 @@ function renderJointJournal(data) {
     .map((t) => {
       const isUser = t.trader_role === "USER";
       const isOpen = t.status === "OPEN";
+      const side = (t.side || "LONG").toUpperCase();
       const livePx = isOpen ? t.current_price : t.exit_price;
       const pnl = Number(isOpen ? t.unrealized_pnl : t.realized_pnl) || 0;
-      const riskPs = Math.max(0.01, Number(t.entry_price) - Number(t.stop_loss));
-      const liveR = livePx ? ((livePx - Number(t.entry_price)) / riskPs).toFixed(2) : "0.00";
+      const riskPs = Math.max(0.01, side === "SHORT" ? Number(t.stop_loss) - Number(t.entry_price) : Number(t.entry_price) - Number(t.stop_loss));
+      const rawDelta = livePx ? (side === "SHORT" ? Number(t.entry_price) - livePx : livePx - Number(t.entry_price)) : 0;
+      const liveR = livePx ? (rawDelta / riskPs).toFixed(2) : "0.00";
       const rTxt = isOpen
         ? `${Number(liveR) >= 0 ? "+" : ""}${liveR}R`
         : `${t.r_multiple > 0 ? "+" : ""}${t.r_multiple}R (${t.return_pct > 0 ? "+" : ""}${t.return_pct}%)`;
@@ -2842,37 +2949,55 @@ function renderJointJournal(data) {
           : t.status === "CLOSED_MANUAL"
           ? `<span class="badge badge-tbd">CLOSED</span>`
           : `<span class="badge badge-buy">OPEN (LIVE)</span>`;
-      const actionHtml = isOpen
+      const setupSub = t.setup_tag ? `<div class="muted" style="font-size:10px;margin-top:2px;">#${escHtml(t.setup_tag)}</div>` : "";
+      const thesisTxt = t.notes || t.strategy_detail || "—";
+      const lessonSub = t.lessons ? `<div style="font-size:10px;color:#93c5fd;margin-top:2px;">Lesson: ${escHtml(t.lessons)}</div>` : "";
+
+      const editBtn = `<button class="ctrl-btn j-edit-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;" title="${isUser ? "Edit Trade" : "Annotate Grade / Psychology / Lessons"}">${isUser ? "Edit" : "Review"}</button>`;
+      const closeBtn = isOpen
         ? t.can_sell_now === false && !isUser
-          ? `<button class="ctrl-btn" disabled title="T+1 Settlement unlocks ${t.earliest_exit_date}" style="padding:4px 8px;font-size:10.5px;opacity:0.65;">T+1 (${(t.earliest_exit_date || "").slice(5)})</button>`
+          ? `<button class="ctrl-btn" disabled title="T+1 Settlement unlocks ${t.earliest_exit_date}" style="padding:4px 7px;font-size:10.5px;opacity:0.65;">T+1</button>`
           : `<button class="ctrl-btn j-close-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;">Close</button>`
-        : isUser
-        ? `<button class="ctrl-btn j-del-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;color:#fda4af;">Delete</button>`
-        : `<span class="muted" style="font-size:11px;">Settled</span>`;
+        : "";
+      const delBtn = isUser
+        ? `<button class="ctrl-btn j-del-btn" data-jid="${t.id}" style="padding:4px 7px;font-size:11px;color:#fda4af;" title="Remove">✕</button>`
+        : "";
 
       return `
         <tr>
           <td><span class="badge ${isUser ? "badge-trader-you" : "badge-trader-agent"}">${isUser ? "YOU" : "AGENT"}</span></td>
-          <td><strong class="mono">${t.ticker}</strong></td>
-          <td><span class="badge ${t5kStrategyBadgeClass(t.strategy_name)}">${t.strategy_name}</span></td>
+          <td><strong class="mono">${escHtml(t.ticker)}</strong></td>
+          <td>${sideBadgeHtml(side)}</td>
+          <td><span class="badge ${t5kStrategyBadgeClass(t.strategy_name)}">${escHtml(t.strategy_name)}</span>${setupSub}</td>
           <td>${stBadge}</td>
+          <td><div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">${gradeBadgeHtml(t.execution_grade)}${psyBadgeHtml(t.emotion_tag)}</div></td>
           <td class="num mono">$${Number(t.entry_price).toFixed(2)}</td>
           <td class="num mono"><strong>$${Number(livePx || t.entry_price).toFixed(2)}</strong></td>
           <td class="num mono text-rose">$${Number(t.stop_loss).toFixed(2)}</td>
           <td class="num mono text-emerald">$${Number(t.take_profit).toFixed(2)}</td>
           <td class="num mono">${Number(t.shares).toFixed(2)}</td>
+          <td class="num mono muted">$${Number(t.fees || 0).toFixed(2)}</td>
           <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)}</strong></td>
           <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}">${rTxt}</td>
-          <td class="muted" style="font-size:11px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.notes || t.exit_reason || ""}">${t.notes || t.strategy_detail || "—"}</td>
+          <td class="muted" style="font-size:11px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(thesisTxt)}${t.lessons ? ` | Lesson: ${escHtml(t.lessons)}` : ""}">${escHtml(thesisTxt)}${lessonSub}</td>
           <td>
             <div style="display:flex;gap:4px;align-items:center;">
-              ${actionHtml}
-              ${isOpen && isUser ? `<button class="ctrl-btn j-del-btn" data-jid="${t.id}" style="padding:4px 7px;font-size:11px;color:#fda4af;" title="Remove">✕</button>` : ""}
+              ${editBtn}
+              ${closeBtn}
+              ${delBtn}
             </div>
           </td>
         </tr>`;
     })
     .join("");
+
+  tbody.querySelectorAll(".j-edit-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const id = Number(b.dataset.jid);
+      const trade = (state.journalData?.trades || []).find((x) => Number(x.id) === id);
+      if (trade) openJointEditModal(trade);
+    });
+  });
 
   tbody.querySelectorAll(".j-close-btn").forEach((b) => {
     b.addEventListener("click", async () => {
@@ -2908,6 +3033,163 @@ function renderJointJournal(data) {
   });
 }
 
+function sideBadgeHtml(side) {
+  const s = (side || "LONG").toUpperCase();
+  return `<span class="badge ${s === "SHORT" ? "badge-side-short" : "badge-side-long"}">${s}</span>`;
+}
+
+function updateJointEditPreview() {
+  const entry = parseFloat(document.getElementById("jEditEntry").value) || 0;
+  const sl = parseFloat(document.getElementById("jEditSl").value) || 0;
+  const tp = parseFloat(document.getElementById("jEditTp").value) || 0;
+  const shares = parseFloat(document.getElementById("jEditShares").value) || 0;
+  const fees = Math.max(0, parseFloat(document.getElementById("jEditFees").value) || 0);
+  const side = document.getElementById("jEditSide").value || "LONG";
+  const status = document.getElementById("jEditStatus").value || "OPEN";
+  const exitPx = parseFloat(document.getElementById("jEditExit").value) || 0;
+
+  const box = document.getElementById("jEditPreview");
+  const riskPs = side === "SHORT" ? sl - entry : entry - sl;
+  const rewardPs = side === "SHORT" ? entry - tp : tp - entry;
+  const rr = riskPs > 0 && rewardPs > 0 ? (rewardPs / riskPs).toFixed(2) : "—";
+  const cap = (entry * shares).toFixed(2);
+  let pnlTxt = "Open (tracking live)";
+  let pnlCls = "muted";
+  if (status !== "OPEN" && exitPx > 0 && shares > 0) {
+    const gross = side === "SHORT" ? (entry - exitPx) * shares : (exitPx - entry) * shares;
+    const net = gross - fees;
+    const rMult = riskPs > 0 ? ((side === "SHORT" ? entry - exitPx : exitPx - entry) / riskPs).toFixed(2) : "0.00";
+    pnlTxt = `${net >= 0 ? "+" : "-"}$${Math.abs(net).toFixed(2)} (${Number(rMult) >= 0 ? "+" : ""}${rMult}R)`;
+    pnlCls = net >= 0 ? "text-emerald" : "text-rose";
+  }
+  box.innerHTML = `
+    <span>Capital: <strong>$${cap}</strong> · Risk 1R: <strong>$${Math.max(0, riskPs * shares).toFixed(2)}</strong></span>
+    <span>Planned R:R: <strong>${rr}:1</strong> · Fees: <strong>$${fees.toFixed(2)}</strong></span>
+    <span class="${pnlCls}">Projected Net P&amp;L: <strong>${pnlTxt}</strong></span>`;
+}
+
+function openJointEditModal(trade) {
+  const isAgent = (trade.trader_role || "AGENT").toUpperCase() !== "USER";
+  document.getElementById("jEditId").value = trade.id;
+  document.getElementById("jEditRole").value = trade.trader_role || "AGENT";
+  document.getElementById("jEditTitle").textContent = `${isAgent ? "Review Agent" : "Edit Personal"} Trade #${trade.id} · ${trade.ticker}`;
+  document.getElementById("jEditSub").textContent = isAgent
+    ? "Annotate Setup Tag, Execution Grade, Psychology & Lessons on this Test 5K Agent trade"
+    : "Modify any execution parameter, R:R level, fees, status, grade, psychology or review notes";
+  document.getElementById("jEditAgentNotice").classList.toggle("hidden", !isAgent);
+
+  document.getElementById("jEditSym").value = trade.ticker || "";
+  document.getElementById("jEditSide").value = (trade.side || "LONG").toUpperCase();
+  const stratEl = document.getElementById("jEditStrategy");
+  const sVal = trade.strategy_name || "Custom Strategy";
+  if (!Array.from(stratEl.options).some((o) => o.value === sVal)) {
+    const opt = document.createElement("option");
+    opt.value = sVal;
+    opt.textContent = sVal;
+    stratEl.appendChild(opt);
+  }
+  stratEl.value = sVal;
+  document.getElementById("jEditStatus").value = trade.status || "OPEN";
+  document.getElementById("jEditEntry").value = Number(trade.entry_price || 0).toFixed(2);
+  document.getElementById("jEditSl").value = Number(trade.stop_loss || 0).toFixed(2);
+  document.getElementById("jEditTp").value = Number(trade.take_profit || 0).toFixed(2);
+  document.getElementById("jEditExit").value = trade.exit_price ? Number(trade.exit_price).toFixed(2) : "";
+  document.getElementById("jEditShares").value = Number(trade.shares || 1);
+  document.getElementById("jEditFees").value = Number(trade.fees || 0).toFixed(2);
+  document.getElementById("jEditSetup").value = trade.setup_tag || "";
+  document.getElementById("jEditGrade").value = trade.execution_grade || "";
+  document.getElementById("jEditEmotion").value = trade.emotion_tag || "";
+  document.getElementById("jEditOpenedAt").value = trade.opened_at || "";
+  document.getElementById("jEditNotes").value = trade.notes || "";
+  document.getElementById("jEditLessons").value = trade.lessons || "";
+
+  const lockedIds = ["jEditSym", "jEditSide", "jEditStrategy", "jEditStatus", "jEditEntry", "jEditSl", "jEditTp", "jEditExit", "jEditShares", "jEditFees", "jEditOpenedAt", "btnJointEditRecalcTp"];
+  lockedIds.forEach((elId) => {
+    const el = document.getElementById(elId);
+    if (el) el.disabled = isAgent;
+  });
+
+  updateJointEditPreview();
+  document.getElementById("jointEditModalBackdrop").classList.remove("hidden");
+}
+
+function closeJointEditModal() {
+  document.getElementById("jointEditModalBackdrop").classList.add("hidden");
+}
+
+document.getElementById("btnCloseJointEdit").addEventListener("click", closeJointEditModal);
+document.getElementById("btnCancelJointEdit").addEventListener("click", closeJointEditModal);
+document.getElementById("jointEditModalBackdrop").addEventListener("click", (e) => {
+  if (e.target.id === "jointEditModalBackdrop") closeJointEditModal();
+});
+["jEditEntry", "jEditSl", "jEditTp", "jEditShares", "jEditFees", "jEditSide", "jEditStatus", "jEditExit"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", updateJointEditPreview);
+  document.getElementById(id).addEventListener("change", updateJointEditPreview);
+});
+document.getElementById("btnJointEditRecalcTp").addEventListener("click", () => {
+  const e = parseFloat(document.getElementById("jEditEntry").value);
+  const s = parseFloat(document.getElementById("jEditSl").value);
+  const side = document.getElementById("jEditSide").value || "LONG";
+  const tp = calc3to1Tp(e, s, side);
+  if (tp !== null) {
+    document.getElementById("jEditTp").value = tp.toFixed(2);
+    updateJointEditPreview();
+  } else {
+    showToast(side === "SHORT" ? "For SHORT, Stop Loss must be above Entry." : "For LONG, Stop Loss must be below Entry.");
+  }
+});
+
+document.getElementById("jointEditForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = Number(document.getElementById("jEditId").value);
+  const isAgent = (document.getElementById("jEditRole").value || "AGENT").toUpperCase() !== "USER";
+  const btn = document.getElementById("btnSaveJointEdit");
+  btn.disabled = true;
+  btn.textContent = "Saving...";
+
+  const payload = {
+    setup_tag: document.getElementById("jEditSetup").value.trim(),
+    execution_grade: document.getElementById("jEditGrade").value.trim(),
+    emotion_tag: document.getElementById("jEditEmotion").value.trim(),
+    notes: document.getElementById("jEditNotes").value.trim(),
+    lessons: document.getElementById("jEditLessons").value.trim(),
+  };
+  if (!isAgent) {
+    const status = document.getElementById("jEditStatus").value;
+    const exVal = parseFloat(document.getElementById("jEditExit").value);
+    Object.assign(payload, {
+      ticker: document.getElementById("jEditSym").value.trim().toUpperCase(),
+      side: document.getElementById("jEditSide").value,
+      strategy_name: document.getElementById("jEditStrategy").value,
+      status,
+      entry_price: parseFloat(document.getElementById("jEditEntry").value),
+      stop_loss: parseFloat(document.getElementById("jEditSl").value),
+      take_profit: parseFloat(document.getElementById("jEditTp").value),
+      shares: parseFloat(document.getElementById("jEditShares").value),
+      fees: Math.max(0, parseFloat(document.getElementById("jEditFees").value) || 0),
+      exit_price: status !== "OPEN" && Number.isFinite(exVal) ? exVal : null,
+      opened_at: document.getElementById("jEditOpenedAt").value.trim() || undefined,
+    });
+  }
+
+  try {
+    const res = await apiFetch(`/api/joint-journal/trades/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    state.journalData = res.journal;
+    if (res.dashboard) state.test5kData = res.dashboard;
+    renderJointJournal(res.journal);
+    closeJointEditModal();
+    showToast(`Saved updates to trade #${id}.`);
+  } catch (err) {
+    showToast(`Update failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Save Trade Changes";
+  }
+});
+
 async function loadJointJournal(syncFirst = false) {
   try {
     const data = await apiFetch(syncFirst ? "/api/joint-journal/sync" : "/api/joint-journal", {
@@ -2923,12 +3205,15 @@ async function loadJointJournal(syncFirst = false) {
 function autoCalcJournal3to1Tp() {
   const e = parseFloat(document.getElementById("jAddEntry").value);
   const s = parseFloat(document.getElementById("jAddSl").value);
-  if (e > 0 && s > 0 && e > s) {
-    document.getElementById("jAddTp").value = (e + 3.0 * (e - s)).toFixed(2);
+  const side = document.getElementById("jAddSide").value || "LONG";
+  const tp = calc3to1Tp(e, s, side);
+  if (tp !== null) {
+    document.getElementById("jAddTp").value = tp.toFixed(2);
   }
 }
 document.getElementById("jAddEntry").addEventListener("input", autoCalcJournal3to1Tp);
 document.getElementById("jAddSl").addEventListener("input", autoCalcJournal3to1Tp);
+document.getElementById("jAddSide").addEventListener("change", autoCalcJournal3to1Tp);
 document.getElementById("jAddStatus").addEventListener("change", (e) => {
   const isClosed = e.target.value === "CLOSED";
   const exInp = document.getElementById("jAddExit");
@@ -2944,6 +3229,7 @@ document.getElementById("btnJournalAutoFill").addEventListener("click", async ()
   try {
     const res = await apiFetch(`/api/recommendations/analyze?symbol=${encodeURIComponent(sym)}&entry_mode=market`);
     const p = res.market_plan || res.trade_plan;
+    document.getElementById("jAddSide").value = "LONG";
     document.getElementById("jAddEntry").value = p.entry.toFixed(2);
     document.getElementById("jAddSl").value = p.stop_loss.toFixed(2);
     document.getElementById("jAddTp").value = p.take_profit.toFixed(2);
@@ -2958,19 +3244,27 @@ document.getElementById("btnJournalAutoFill").addEventListener("click", async ()
 
 document.getElementById("btnJournalAddTrade").addEventListener("click", async () => {
   const sym = (document.getElementById("jAddSym").value || "").trim().toUpperCase();
+  const side = document.getElementById("jAddSide").value || "LONG";
   const strat = document.getElementById("jAddStrategy").value;
+  const setupTag = document.getElementById("jAddSetup").value;
+  const grade = document.getElementById("jAddGrade").value;
+  const emotion = document.getElementById("jAddEmotion").value;
   const status = document.getElementById("jAddStatus").value;
   const entry = parseFloat(document.getElementById("jAddEntry").value);
   const sl = parseFloat(document.getElementById("jAddSl").value);
   const tpVal = parseFloat(document.getElementById("jAddTp").value);
   const shares = parseFloat(document.getElementById("jAddShares").value) || 1;
+  const fees = Math.max(0, parseFloat(document.getElementById("jAddFees").value) || 0);
   const exVal = parseFloat(document.getElementById("jAddExit").value);
   const notes = document.getElementById("jAddNotes").value;
+  const lessons = document.getElementById("jAddLessons").value;
 
-  if (!sym || !(entry > 0) || !(sl > 0) || sl >= entry) {
-    showToast("Provide Ticker, Entry Price, and Stop Loss (SL < Entry).");
+  const validLevels = side === "SHORT" ? entry > 0 && sl > entry : entry > 0 && sl > 0 && sl < entry;
+  if (!sym || !validLevels) {
+    showToast(side === "SHORT" ? "For SHORT, provide Entry > $0 and Stop Loss > Entry." : "For LONG, provide Entry > $0 and Stop Loss < Entry.");
     return;
   }
+  const tpValid = side === "SHORT" ? Number.isFinite(tpVal) && tpVal > 0 && tpVal < entry : Number.isFinite(tpVal) && tpVal > entry;
   const btn = document.getElementById("btnJournalAddTrade");
   btn.disabled = true;
   btn.textContent = "Saving...";
@@ -2979,20 +3273,27 @@ document.getElementById("btnJournalAddTrade").addEventListener("click", async ()
       method: "POST",
       body: JSON.stringify({
         symbol: sym,
+        side,
         strategy_name: strat,
+        setup_tag: setupTag || null,
+        execution_grade: grade || null,
+        emotion_tag: emotion || null,
         entry_price: entry,
         stop_loss: sl,
-        take_profit: Number.isFinite(tpVal) && tpVal > entry ? tpVal : null,
+        take_profit: tpValid ? tpVal : null,
         shares,
+        fees,
         status,
         exit_price: status === "CLOSED" && Number.isFinite(exVal) ? exVal : null,
         notes,
+        lessons,
       }),
     });
     state.journalData = res.journal;
     renderJointJournal(res.journal);
     document.getElementById("jAddNotes").value = "";
-    showToast(`Added ${sym} (${strat}) to Joint Journal!`);
+    document.getElementById("jAddLessons").value = "";
+    showToast(`Added ${side} ${sym} (${strat}) to Joint Journal!`);
   } catch (err) {
     showToast(`Could not add trade: ${err.message}`);
   } finally {

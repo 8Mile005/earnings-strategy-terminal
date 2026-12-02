@@ -30,6 +30,7 @@ from .database import (
     query_history,
     reset_test5k_account,
     save_settings,
+    update_joint_journal_trade,
     update_record_journal,
     update_test5k_account,
 )
@@ -384,13 +385,40 @@ def api_close_test5k_trade(trade_id: int) -> Dict[str, Any]:
 class JointJournalTradeRequest(BaseModel):
     symbol: str
     strategy_name: str = "Pre-Earnings Strategy"
+    side: str = "LONG"
+    setup_tag: Optional[str] = None
+    execution_grade: Optional[str] = None
+    emotion_tag: Optional[str] = None
     entry_price: float
     stop_loss: float
     take_profit: Optional[float] = None
     shares: float = 1.0
+    fees: float = 0.0
     status: str = "OPEN"
     exit_price: Optional[float] = None
     notes: Optional[str] = None
+    lessons: Optional[str] = None
+    opened_at: Optional[str] = None
+
+
+class JointJournalUpdateRequest(BaseModel):
+    ticker: Optional[str] = None
+    strategy_name: Optional[str] = None
+    side: Optional[str] = None
+    setup_tag: Optional[str] = None
+    execution_grade: Optional[str] = None
+    emotion_tag: Optional[str] = None
+    entry_price: Optional[float] = None
+    stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
+    shares: Optional[float] = None
+    fees: Optional[float] = None
+    status: Optional[str] = None
+    exit_price: Optional[float] = None
+    notes: Optional[str] = None
+    lessons: Optional[str] = None
+    opened_at: Optional[str] = None
+    closed_at: Optional[str] = None
 
 
 @app.get("/api/joint-journal")
@@ -417,12 +445,36 @@ def api_add_joint_journal_trade(req: JointJournalTradeRequest) -> Dict[str, Any]
             status=req.status,
             exit_price=req.exit_price,
             notes=req.notes,
+            side=req.side,
+            setup_tag=req.setup_tag,
+            execution_grade=req.execution_grade,
+            emotion_tag=req.emotion_tag,
+            fees=req.fees,
+            lessons=req.lessons,
+            opened_at=req.opened_at,
         )
         return {"trade": created, "journal": test5k_agent.get_joint_journal_payload()}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.patch("/api/joint-journal/trades/{trade_id}")
+def api_update_joint_journal_trade(trade_id: int, req: JointJournalUpdateRequest) -> Dict[str, Any]:
+    try:
+        updates = req.model_dump(exclude_unset=True)
+        updated = update_joint_journal_trade(trade_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Journal trade not found")
+    enriched = test5k_agent._enrich_t1_fields([updated])[0]
+    return {
+        "trade": enriched,
+        "journal": test5k_agent.get_joint_journal_payload(),
+        "dashboard": test5k_agent.get_dashboard_payload(),
+    }
 
 
 @app.delete("/api/joint-journal/trades/{trade_id}")
@@ -454,22 +506,24 @@ def api_export_test5k_csv() -> StreamingResponse:
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
-        "ID", "Trader", "Ticker", "Company", "Strategy Name", "Strategy Detail", "Signal",
+        "ID", "Trader", "Side", "Ticker", "Company", "Strategy Name", "Setup Tag",
+        "Execution Grade", "Psychology", "Strategy Detail", "Signal",
         "Composite Score", "Entry Price", "Stop Loss (-1R)", "Take Profit (+3R)",
-        "Shares", "Allocated ($)", "Risk 1R ($)", "Target 3R ($)", "R:R",
+        "Shares", "Fees ($)", "Allocated ($)", "Risk 1R ($)", "Target 3R ($)", "R:R",
         "Current/Exit Price", "Status", "Realized/Unrealized P&L ($)",
-        "Return (%)", "R-Multiple", "Notes", "Opened At", "Closed At", "Exit Reason",
+        "Return (%)", "R-Multiple", "Notes", "Post-Trade Lessons", "Opened At", "Closed At", "Exit Reason",
     ])
     for t in list_test5k_trades(limit=5000):
         pnl = t.get("realized_pnl") if t.get("status") != "OPEN" else t.get("unrealized_pnl")
         px = t.get("exit_price") if t.get("status") != "OPEN" else t.get("current_price")
         writer.writerow([
-            t.get("id"), t.get("trader_role") or "AGENT", t.get("ticker"), t.get("company_name"), t.get("strategy_name"),
+            t.get("id"), t.get("trader_role") or "AGENT", t.get("side") or "LONG", t.get("ticker"), t.get("company_name"),
+            t.get("strategy_name"), t.get("setup_tag") or "", t.get("execution_grade") or "", t.get("emotion_tag") or "",
             t.get("strategy_detail"), t.get("action_signal"), t.get("composite_score"),
             t.get("entry_price"), t.get("stop_loss"), t.get("take_profit"),
-            t.get("shares"), t.get("allocated_capital"), t.get("risk_amount"),
+            t.get("shares"), t.get("fees") or 0.0, t.get("allocated_capital"), t.get("risk_amount"),
             t.get("target_profit_amount"), t.get("rr_ratio"), px, t.get("status"),
-            pnl, t.get("return_pct"), t.get("r_multiple"), t.get("notes"),
+            pnl, t.get("return_pct"), t.get("r_multiple"), t.get("notes"), t.get("lessons") or "",
             t.get("opened_at"), t.get("closed_at"), t.get("exit_reason"),
         ])
     output.seek(0)

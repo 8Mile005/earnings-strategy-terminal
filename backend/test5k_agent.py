@@ -288,24 +288,27 @@ class Test5KAgent:
                 tr, latest_close, bars = fut.result()
                 sl = float(tr["stop_loss"])
                 tp = float(tr["take_profit"])
+                side = (tr.get("side") or "LONG").upper()
                 closed = False
                 for b in bars:
-                    if b["low"] <= sl:
+                    sl_hit = (b["high"] >= sl) if side == "SHORT" else (b["low"] <= sl)
+                    tp_hit = (b["low"] <= tp) if side == "SHORT" else (b["high"] >= tp)
+                    if sl_hit:
                         close_test5k_trade(
                             tr["id"],
                             exit_price=sl,
                             status="CLOSED_SL",
-                            exit_reason=f"Real Market Low (${b['low']:.2f}) triggered -1R SL at {b['time']}",
+                            exit_reason=f"Real Market {'High' if side == 'SHORT' else 'Low'} (${(b['high'] if side == 'SHORT' else b['low']):.2f}) triggered -1R SL at {b['time']}",
                         )
                         sl_hits += 1
                         closed = True
                         break
-                    if b["high"] >= tp:
+                    if tp_hit:
                         close_test5k_trade(
                             tr["id"],
                             exit_price=tp,
                             status="CLOSED_TP",
-                            exit_reason=f"Real Market High (${b['high']:.2f}) hit +3R TP at {b['time']}",
+                            exit_reason=f"Real Market {'Low' if side == 'SHORT' else 'High'} (${(b['low'] if side == 'SHORT' else b['high']):.2f}) hit +3R TP at {b['time']}",
                         )
                         tp_hits += 1
                         closed = True
@@ -638,68 +641,133 @@ class Test5KAgent:
         status: str = "OPEN",
         exit_price: Optional[float] = None,
         notes: Optional[str] = None,
+        side: str = "LONG",
+        setup_tag: Optional[str] = None,
+        execution_grade: Optional[str] = None,
+        emotion_tag: Optional[str] = None,
+        fees: float = 0.0,
+        lessons: Optional[str] = None,
+        opened_at: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Log a personal user trade (OPEN or CLOSED) into the Joint Journal (does not use Agent $5K cash)."""
+        """Log a personal user trade (OPEN or CLOSED, LONG or SHORT) into the Joint Journal."""
         sym = symbol.strip().upper()
         if not sym:
             raise ValueError("Ticker symbol is required.")
+        norm_side = (side or "LONG").strip().upper()
+        if norm_side not in ("LONG", "SHORT"):
+            raise ValueError("Side must be LONG or SHORT.")
         entry = round(float(entry_price), 2)
         sl = round(float(stop_loss), 2)
-        if entry <= 0 or sl <= 0 or sl >= entry:
-            raise ValueError("Entry price must be greater than Stop Loss (> $0).")
+        if entry <= 0 or sl <= 0:
+            raise ValueError("Entry price and Stop Loss must be > $0.")
+        if norm_side == "LONG" and sl >= entry:
+            raise ValueError("For LONG trades, Stop Loss must be below Entry price.")
+        if norm_side == "SHORT" and sl <= entry:
+            raise ValueError("For SHORT trades, Stop Loss must be above Entry price.")
         sh = round(float(shares), 4)
         if sh <= 0:
             raise ValueError("Shares must be greater than 0.")
+        fee_val = round(max(0.0, float(fees or 0.0)), 2)
 
-        risk_ps = round(entry - sl, 4)
-        tp = round(float(take_profit), 2) if (take_profit and float(take_profit) > entry) else round(entry + 3.0 * risk_ps, 2)
-        rr = round((tp - entry) / max(0.01, risk_ps), 2)
+        if norm_side == "SHORT":
+            risk_ps = round(sl - entry, 4)
+            tp = round(float(take_profit), 2) if (take_profit and 0 < float(take_profit) < entry) else round(max(0.01, entry - 3.0 * risk_ps), 2)
+            rr = round((entry - tp) / max(0.01, risk_ps), 2)
+            tp_amt = round((entry - tp) * sh, 2)
+        else:
+            risk_ps = round(entry - sl, 4)
+            tp = round(float(take_profit), 2) if (take_profit and float(take_profit) > entry) else round(entry + 3.0 * risk_ps, 2)
+            rr = round((tp - entry) / max(0.01, risk_ps), 2)
+            tp_amt = round((tp - entry) * sh, 2)
+
         alloc = round(entry * sh, 2)
         risk_amt = round(risk_ps * sh, 2)
-        tp_amt = round((tp - entry) * sh, 2)
 
         final_status = status.strip().upper()
         ex_px = round(float(exit_price), 2) if exit_price is not None and float(exit_price) > 0 else None
         if final_status == "CLOSED":
             if ex_px is None:
                 raise ValueError("Exit price is required when logging a CLOSED trade.")
-            if ex_px >= tp:
+            if (norm_side == "LONG" and ex_px >= tp) or (norm_side == "SHORT" and ex_px <= tp):
                 final_status = "CLOSED_TP"
-            elif ex_px <= sl:
+            elif (norm_side == "LONG" and ex_px <= sl) or (norm_side == "SHORT" and ex_px >= sl):
                 final_status = "CLOSED_SL"
             else:
                 final_status = "CLOSED_MANUAL"
         else:
             final_status = "OPEN"
 
-        trade = insert_test5k_trade(
-            {
-                "ticker": sym,
-                "company_name": sym,
-                "strategy_name": (strategy_name or "Custom Strategy").strip(),
-                "strategy_detail": "Manual Joint Journal Entry",
-                "action_signal": "USER",
-                "composite_score": None,
-                "entry_price": entry,
-                "stop_loss": sl,
-                "take_profit": tp,
-                "shares": sh,
-                "allocated_capital": alloc,
-                "risk_amount": risk_amt,
-                "target_profit_amount": tp_amt,
-                "rr_ratio": rr,
-                "current_price": ex_px if final_status != "OPEN" else entry,
-                "status": final_status,
-                "exit_price": ex_px,
-                "exit_reason": f"User logged trade ({notes})" if notes else "User manual journal entry",
-                "trader_role": "USER",
-                "notes": (notes or "").strip() or None,
-            }
-        )
+        trade_payload: Dict[str, Any] = {
+            "ticker": sym,
+            "company_name": sym,
+            "strategy_name": (strategy_name or "Custom Strategy").strip(),
+            "strategy_detail": "Manual Joint Journal Entry",
+            "action_signal": f"USER_{norm_side}",
+            "composite_score": None,
+            "side": norm_side,
+            "setup_tag": (setup_tag or "").strip() or None,
+            "execution_grade": (execution_grade or "").strip().upper() or None,
+            "emotion_tag": (emotion_tag or "").strip() or None,
+            "entry_price": entry,
+            "stop_loss": sl,
+            "take_profit": tp,
+            "shares": sh,
+            "fees": fee_val,
+            "allocated_capital": alloc,
+            "risk_amount": risk_amt,
+            "target_profit_amount": tp_amt,
+            "rr_ratio": rr,
+            "current_price": ex_px if final_status != "OPEN" else entry,
+            "status": final_status,
+            "exit_price": ex_px,
+            "exit_reason": f"User logged {norm_side} trade ({notes})" if notes else f"User manual {norm_side} journal entry",
+            "trader_role": "USER",
+            "notes": (notes or "").strip() or None,
+            "lessons": (lessons or "").strip() or None,
+        }
+        if opened_at and str(opened_at).strip():
+            trade_payload["opened_at"] = str(opened_at).strip()
+
+        trade = insert_test5k_trade(trade_payload)
         return self._enrich_t1_fields([trade])[0]
 
+    @staticmethod
+    def _bucket_breakdown(trades: List[Dict[str, Any]], field: str) -> List[Dict[str, Any]]:
+        """Group cohort trades by a pro review tag (grade, emotion, setup) and compute win rate & net P&L."""
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for t in trades:
+            raw = (t.get(field) or "").strip()
+            if not raw:
+                continue
+            groups.setdefault(raw, []).append(t)
+
+        rows: List[Dict[str, Any]] = []
+        for tag, items in groups.items():
+            closed = [x for x in items if x["status"] != "OPEN"]
+            wins = sum(1 for x in closed if (x.get("realized_pnl") or 0.0) > 0)
+            losses = len(closed) - wins
+            total_pnl = round(
+                sum(float(x.get("unrealized_pnl") or 0.0) if x["status"] == "OPEN" else float(x.get("realized_pnl") or 0.0) for x in items),
+                2,
+            )
+            r_vals = [float(x["r_multiple"]) for x in closed if x.get("r_multiple") is not None]
+            rows.append(
+                {
+                    "tag": tag,
+                    "trades_count": len(items),
+                    "closed_count": len(closed),
+                    "wins": wins,
+                    "losses": losses,
+                    "win_rate_pct": round((wins / len(closed)) * 100.0, 1) if closed else None,
+                    "total_pnl": total_pnl,
+                    "avg_r": round(sum(r_vals) / len(r_vals), 2) if r_vals else None,
+                }
+            )
+        rows.sort(key=lambda r: (r["total_pnl"], r["trades_count"]), reverse=True)
+        return rows
+
     def _summarize_cohort(self, cohort_trades: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Build summary KPIs + cumulative P&L / R-multiple chart series for one trader cohort."""
+        """Build pro trader KPIs, drawdown, expectancy, tag breakdowns & chart series for one cohort."""
         open_items = [t for t in cohort_trades if t["status"] == "OPEN"]
         closed_items = [t for t in cohort_trades if t["status"] != "OPEN"]
         realized = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed_items), 2)
@@ -707,19 +775,43 @@ class Test5KAgent:
         total_pnl = round(realized + unrealized, 2)
         allocated_open = round(sum(float(t.get("allocated_capital") or 0.0) for t in open_items), 2)
         total_capital_used = round(sum(float(t.get("allocated_capital") or 0.0) for t in cohort_trades), 2)
+        total_fees = round(sum(float(t.get("fees") or 0.0) for t in cohort_trades), 2)
 
-        settled_wins = sum(1 for t in closed_items if (t.get("realized_pnl") or 0.0) > 0)
-        settled_losses = sum(1 for t in closed_items if (t.get("realized_pnl") or 0.0) <= 0)
+        win_trades = [t for t in closed_items if float(t.get("realized_pnl") or 0.0) > 0]
+        loss_trades = [t for t in closed_items if float(t.get("realized_pnl") or 0.0) <= 0]
+        settled_wins = len(win_trades)
+        settled_losses = len(loss_trades)
         win_rate = round((settled_wins / len(closed_items)) * 100.0, 1) if closed_items else None
 
-        r_vals = []
-        for t in cohort_trades:
-            if t["status"] != "OPEN" and t.get("r_multiple") is not None:
-                r_vals.append(float(t["r_multiple"]))
-            elif t["status"] == "OPEN":
-                risk_ps = max(0.01, float(t["entry_price"]) - float(t["stop_loss"]))
-                cur_p = float(t.get("current_price") or t["entry_price"])
-                r_vals.append(round((cur_p - float(t["entry_price"])) / risk_ps, 2))
+        gross_win = round(sum(float(t.get("realized_pnl") or 0.0) for t in win_trades), 2)
+        gross_loss = round(abs(sum(float(t.get("realized_pnl") or 0.0) for t in loss_trades)), 2)
+        profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else None
+        expectancy_usd = round(realized / len(closed_items), 2) if closed_items else 0.0
+
+        win_rs = [float(t["r_multiple"]) for t in win_trades if t.get("r_multiple") is not None]
+        loss_rs = [float(t["r_multiple"]) for t in loss_trades if t.get("r_multiple") is not None]
+        closed_rs = [float(t["r_multiple"]) for t in closed_items if t.get("r_multiple") is not None]
+        expectancy_r = round(sum(closed_rs) / len(closed_rs), 2) if closed_rs else 0.0
+
+        avg_win_usd = round(gross_win / settled_wins, 2) if settled_wins else 0.0
+        avg_loss_usd = round(gross_loss / settled_losses, 2) if settled_losses else 0.0
+        avg_win_r = round(sum(win_rs) / len(win_rs), 2) if win_rs else 0.0
+        avg_loss_r = round(sum(loss_rs) / len(loss_rs), 2) if loss_rs else 0.0
+        largest_win_usd = round(max((float(t.get("realized_pnl") or 0.0) for t in win_trades), default=0.0), 2)
+        largest_loss_usd = round(min((float(t.get("realized_pnl") or 0.0) for t in loss_trades), default=0.0), 2)
+
+        def _trade_r(tr: Dict[str, Any]) -> float:
+            if tr["status"] != "OPEN" and tr.get("r_multiple") is not None:
+                return float(tr["r_multiple"])
+            entry_p = float(tr["entry_price"])
+            sl_p = float(tr["stop_loss"])
+            side = (tr.get("side") or "LONG").upper()
+            risk_ps = max(0.01, (sl_p - entry_p) if side == "SHORT" else (entry_p - sl_p))
+            cur_p = float(tr.get("current_price") or entry_p)
+            raw_delta = (entry_p - cur_p) if side == "SHORT" else (cur_p - entry_p)
+            return round(raw_delta / risk_ps, 2)
+
+        r_vals = [_trade_r(t) for t in cohort_trades]
         avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0
 
         # Chronological per-trade series for charts (Start -> Trade 1 -> Trade 2 ...)
@@ -730,6 +822,8 @@ class Test5KAgent:
                 "label": "Start",
                 "ticker": "Start",
                 "strategy_name": "",
+                "side": "",
+                "execution_grade": "",
                 "status": "BASE",
                 "trade_pnl": 0.0,
                 "cum_pnl": 0.0,
@@ -739,20 +833,27 @@ class Test5KAgent:
         ]
         cum_pnl = 0.0
         r_cum = 0.0
+        peak_pnl = 0.0
+        max_dd_usd = 0.0
         for idx, t in enumerate(ordered, start=1):
             is_open = t["status"] == "OPEN"
             pnl_val = round(float(t.get("unrealized_pnl") or 0.0) if is_open else float(t.get("realized_pnl") or 0.0), 2)
-            risk_ps = max(0.01, float(t["entry_price"]) - float(t["stop_loss"]))
-            cur_p = float(t.get("current_price") or t["entry_price"])
-            r_val = float(t["r_multiple"]) if (not is_open and t.get("r_multiple") is not None) else round((cur_p - float(t["entry_price"])) / risk_ps, 2)
+            r_val = _trade_r(t)
             cum_pnl = round(cum_pnl + pnl_val, 2)
             r_cum = round(r_cum + r_val, 2)
+            if cum_pnl > peak_pnl:
+                peak_pnl = cum_pnl
+            dd = round(peak_pnl - cum_pnl, 2)
+            if dd > max_dd_usd:
+                max_dd_usd = dd
             series.append(
                 {
                     "seq": idx,
                     "label": t["ticker"],
                     "ticker": t["ticker"],
                     "strategy_name": t["strategy_name"],
+                    "side": (t.get("side") or "LONG").upper(),
+                    "execution_grade": t.get("execution_grade") or "",
                     "status": t["status"],
                     "trade_pnl": pnl_val,
                     "cum_pnl": cum_pnl,
@@ -760,6 +861,9 @@ class Test5KAgent:
                     "r_cum": r_cum,
                 }
             )
+
+        dd_base = (total_capital_used if total_capital_used > 0 else 5000.0) + max(0.0, peak_pnl)
+        max_dd_pct = round((max_dd_usd / dd_base) * 100.0, 2) if (dd_base > 0 and max_dd_usd > 0) else 0.0
 
         best_strat = None
         if cohort_trades:
@@ -781,10 +885,27 @@ class Test5KAgent:
             "total_pnl": total_pnl,
             "allocated_open": allocated_open,
             "total_capital_used": total_capital_used,
+            "total_fees": total_fees,
             "return_pct": round((total_pnl / max(1.0, total_capital_used)) * 100.0, 2) if cohort_trades else 0.0,
             "avg_r": avg_r,
             "total_r": round(r_cum, 2),
+            "expectancy_usd": expectancy_usd,
+            "expectancy_r": expectancy_r,
+            "profit_factor": profit_factor,
+            "gross_win": gross_win,
+            "gross_loss": gross_loss,
+            "avg_win_usd": avg_win_usd,
+            "avg_loss_usd": avg_loss_usd,
+            "avg_win_r": avg_win_r,
+            "avg_loss_r": avg_loss_r,
+            "largest_win_usd": largest_win_usd,
+            "largest_loss_usd": largest_loss_usd,
+            "max_drawdown_usd": max_dd_usd,
+            "max_drawdown_pct": max_dd_pct,
             "best_strategy": best_strat,
+            "grade_breakdown": self._bucket_breakdown(cohort_trades, "execution_grade"),
+            "emotion_breakdown": self._bucket_breakdown(cohort_trades, "emotion_tag"),
+            "setup_breakdown": self._bucket_breakdown(cohort_trades, "setup_tag"),
             "series": series,
         }
 

@@ -317,6 +317,88 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         assert db.delete_user_journal_trade(t2["id"]) is False  # Agent trade protected
         assert db.delete_user_journal_trade(u_trade["id"]) is True
 
+        # Pro Joint Journal: SHORT side + fees + Edit + Agent annotation + Pro KPIs
+        u_short = agent.add_user_journal_trade(
+            symbol="TSLA",
+            strategy_name="My Discretionary Setup",
+            side="SHORT",
+            setup_tag="Gap & Go",
+            execution_grade="A+",
+            emotion_tag="Calm / Planned",
+            entry_price=100.0,
+            stop_loss=105.0,
+            take_profit=None,  # Auto 3:1 SHORT -> 85.0
+            shares=10.0,
+            fees=4.0,
+            status="CLOSED",
+            exit_price=85.0,
+            notes="Short breakdown below VWAP",
+            lessons="Waited for retest",
+        )
+        assert u_short["side"] == "SHORT"
+        assert u_short["take_profit"] == 85.0
+        assert u_short["realized_pnl"] == 146.0  # (100 - 85) * 10 - 4 fees
+        assert u_short["r_multiple"] == 3.0
+
+        # Edit USER trade via PATCH logic
+        u_edited = db.update_joint_journal_trade(
+            u_short["id"],
+            {
+                "shares": 20.0,
+                "fees": 6.0,
+                "status": "CLOSED_MANUAL",
+                "exit_price": 95.0,
+                "execution_grade": "B",
+                "lessons": "Covered early ahead of support",
+            },
+        )
+        assert u_edited["realized_pnl"] == 94.0  # (100 - 95) * 20 - 6 fees
+        assert u_edited["execution_grade"] == "B"
+        assert u_edited["lessons"] == "Covered early ahead of support"
+
+        # Annotate AGENT trade without mutating its numeric execution
+        a_reviewed = db.update_joint_journal_trade(
+            t2["id"],
+            {
+                "entry_price": 999.0,  # Should be ignored on AGENT trade
+                "execution_grade": "A",
+                "emotion_tag": "Disciplined",
+                "setup_tag": "Earnings Momentum",
+                "lessons": "Clean T+1 entry",
+            },
+        )
+        assert a_reviewed["entry_price"] == 150.0
+        assert a_reviewed["execution_grade"] == "A"
+        assert a_reviewed["setup_tag"] == "Earnings Momentum"
+
+        # Add a losing user trade so Expectancy, Profit Factor & Max Drawdown verify cleanly
+        u_loss = agent.add_user_journal_trade(
+            symbol="AMD",
+            strategy_name="Bullish Ideas Lab",
+            side="LONG",
+            setup_tag="Breakout",
+            execution_grade="C",
+            emotion_tag="FOMO",
+            entry_price=100.0,
+            stop_loss=95.0,
+            shares=10.0,
+            fees=0.0,
+            status="CLOSED",
+            exit_price=95.0,
+            notes="Chased breakout",
+        )
+        assert u_loss["realized_pnl"] == -50.0
+
+        pro_jj = agent.get_joint_journal_payload()
+        assert pro_jj["user"]["profit_factor"] == 1.88  # 94 / 50
+        assert pro_jj["user"]["expectancy_usd"] == 22.0  # (94 - 50) / 2
+        assert pro_jj["user"]["max_drawdown_usd"] == 50.0
+        assert len(pro_jj["user"]["grade_breakdown"]) >= 2
+        assert len(pro_jj["user"]["emotion_breakdown"]) >= 2
+        assert len(pro_jj["user"]["setup_breakdown"]) >= 2
+        assert db.delete_user_journal_trade(u_short["id"]) is True
+        assert db.delete_user_journal_trade(u_loss["id"]) is True
+
         # Market-hours awareness test
         from datetime import datetime
         from backend.market_data import NY_TZ
