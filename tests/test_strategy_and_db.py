@@ -300,6 +300,24 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         assert len(jj["agent"]["series"]) == 3
         assert db.delete_user_journal_trade(t2["id"]) is False  # Agent trade protected
         assert db.delete_user_journal_trade(u_trade["id"]) is True
+
+        # Market-hours awareness test
+        from datetime import datetime
+        from backend.market_data import NY_TZ
+        from backend.test5k_agent import _market_open_info
+
+        pre_open = _market_open_info(datetime(2026, 12, 2, 3, 36, tzinfo=NY_TZ))
+        assert pre_open["is_open"] is False
+        assert pre_open["session"] == "OVERNIGHT"
+        assert pre_open["next_open"] == "2026-12-02 09:30 EST"
+
+        during_open = _market_open_info(datetime(2026, 12, 2, 10, 15, tzinfo=NY_TZ))
+        assert during_open["is_open"] is True
+        assert during_open["session"] == "MARKET OPEN"
+
+        after_hours = _market_open_info(datetime(2026, 12, 2, 16, 5, tzinfo=NY_TZ))
+        assert after_hours["is_open"] is False
+        assert after_hours["next_open"] == "2026-12-03 09:30 EST"
     finally:
         db.DB_PATH = orig_db
         db.DATA_DIR = orig_dir

@@ -2201,9 +2201,11 @@ function renderTest5kDashboard(payload) {
   const trades = payload.trades || [];
 
   // Header & Sidebar badges
-  const nextChk = ag.next_cycle_at ? ` · Next auto-check ${ag.next_cycle_at}` : " · Checks every 5m";
+  const marketStatusTxt = ag.market_open
+    ? `MARKET OPEN (${ag.ny_time || ""}) · Next check ${ag.next_cycle_at || "5m"}`
+    : `Market ${ag.market_session || "CLOSED"} · Opens ${ag.next_market_open || "09:30 EST"}`;
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 5K Monthly Challenge (${ag.state || "READY"}) · 10-Trade Split ($500/slot) · T+1 · Cycle #${ag.cycle_count || 0}${nextChk}`;
+    `Test 5K Smart Agent (${ag.state || "READY"}) · 10-Trade Split · T+1 · ${marketStatusTxt}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
@@ -2548,7 +2550,11 @@ document.getElementById("btnTest5kRun").addEventListener("click", async () => {
     const data = await apiFetch("/api/test5k/run", { method: "POST" });
     state.test5kData = data;
     renderTest5kDashboard(data);
-    showToast(data.agent?.last_action_summary || "Test 5K cycle completed.");
+    if (data.agent && data.agent.market_open === false) {
+      showToast(`Market ${data.agent.market_session} — Agent smartly queued to execute after ${data.agent.next_market_open} market open.`);
+    } else {
+      showToast(data.agent?.last_action_summary || "Test 5K cycle completed.");
+    }
   } catch (err) {
     showToast(`Test 5K cycle error: ${err.message}`);
   } finally {

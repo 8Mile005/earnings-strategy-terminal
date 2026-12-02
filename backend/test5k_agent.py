@@ -214,6 +214,46 @@ def _fetch_real_bars_since(ticker: str, opened_at_iso: str) -> Tuple[Optional[fl
         return None, []
 
 
+def _market_open_info(now_ny: Optional[datetime] = None) -> Dict[str, Any]:
+    """Return US cash equity market open status (09:30-16:00 EST) and next opening bell."""
+    now = now_ny or datetime.now(NY_TZ)
+    hm = now.hour * 60 + now.minute
+    is_trading = is_us_trading_day(now.date())
+    is_open = is_trading and (9 * 60 + 30 <= hm < 16 * 60)
+
+    if is_open:
+        next_open_dt = now
+        secs_to_open = 0
+    else:
+        if is_trading and hm < 9 * 60 + 30:
+            next_d = now.date()
+        else:
+            next_d = _next_us_trading_day(now.date())
+        next_open_dt = datetime(next_d.year, next_d.month, next_d.day, 9, 30, 0, tzinfo=NY_TZ)
+        secs_to_open = max(0, int((next_open_dt - now).total_seconds()))
+
+    if not is_trading:
+        session = "CLOSED (Weekend/Holiday)"
+    elif hm < 4 * 60:
+        session = "OVERNIGHT"
+    elif hm < 9 * 60 + 30:
+        session = "PRE-MARKET"
+    elif hm < 16 * 60:
+        session = "MARKET OPEN"
+    elif hm < 20 * 60:
+        session = "AFTER-HOURS"
+    else:
+        session = "CLOSED"
+
+    return {
+        "is_open": is_open,
+        "session": session,
+        "ny_time": now.strftime("%Y-%m-%d %H:%M:%S EST"),
+        "next_open": next_open_dt.strftime("%Y-%m-%d %H:%M EST"),
+        "seconds_to_open": secs_to_open,
+    }
+
+
 class Test5KAgent:
     """Autonomous $5,000 Real-Market 3:1 Demo Trader & Strategy Benchmarking Agent."""
 
@@ -418,6 +458,17 @@ class Test5KAgent:
             max_pos = int(acc.get("max_positions") or 10)
             cash = float(acc.get("cash_balance") or 0.0)
             opened_new: List[Dict[str, Any]] = []
+            m_info = _market_open_info()
+
+            if not m_info["is_open"]:
+                now_str = m_info["ny_time"]
+                update_test5k_account(last_cycle_at=now_str)
+                self.state = "WAITING_MARKET_OPEN"
+                self.last_action_summary = (
+                    f"Market {m_info['session']} · Queued to execute after {m_info['next_open']} open bell"
+                )
+                gc.collect()
+                return self.get_dashboard_payload()
 
             if len(open_trades) < max_pos and cash >= 60.0:
                 open_syms = {t["ticker"] for t in open_trades}
@@ -876,14 +927,22 @@ class Test5KAgent:
             curve.append({"label": "Live", "equity": equity, "pnl": total_pnl})
 
         monthly_growth = self.compute_monthly_growth(trades, starting_balance=starting)
+        m_info = _market_open_info()
+        eff_state = self.state
+        if eff_state == "READY" and not m_info["is_open"]:
+            eff_state = "WAITING_MARKET_OPEN"
 
         return {
             "agent": {
                 "name": "Test5KAgent",
-                "state": self.state,
+                "state": eff_state,
                 "autonomous": True,
                 "hold_rule": "T+1",
                 "rr_ratio": "3:1",
+                "market_open": m_info["is_open"],
+                "market_session": m_info["session"],
+                "next_market_open": m_info["next_open"],
+                "ny_time": m_info["ny_time"],
                 "auto_enabled": bool(acc.get("auto_enabled", 1)),
                 "cycle_count": self.cycle_count,
                 "last_cycle_at": acc.get("last_cycle_at"),
@@ -951,9 +1010,19 @@ class Test5KAgent:
                     self.state = "ERROR"
                     self.last_error = str(exc)
 
-                session = _market_session_label()
-                interval_sec = 300 if session in ("PRE-MARKET", "MARKET OPEN", "AFTER-HOURS") else 1800
-                self.next_cycle_at = (datetime.now(NY_TZ) + timedelta(seconds=interval_sec)).strftime("%H:%M EST")
+                m_info = _market_open_info()
+                if m_info["is_open"]:
+                    interval_sec = 300
+                elif m_info["seconds_to_open"] > 0:
+                    # Sleep cleanly up to 15m, then wake 15s after the 09:30 EST opening bell
+                    interval_sec = min(900, max(20, m_info["seconds_to_open"] + 15))
+                else:
+                    interval_sec = 900
+                self.next_cycle_at = (
+                    (datetime.now(NY_TZ) + timedelta(seconds=interval_sec)).strftime("%H:%M EST")
+                    if m_info["is_open"]
+                    else m_info["next_open"]
+                )
                 if self._stop_event.wait(interval_sec):
                     return
 
