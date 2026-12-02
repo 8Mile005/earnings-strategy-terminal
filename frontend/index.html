@@ -757,8 +757,17 @@
           <!-- Chart + Active Signals Split -->
           <div class="bullish-split-grid">
             <div class="card" style="padding:14px;">
-              <div class="chart-header">
-                <span><strong id="bullishChartTitle">AAPL</strong> — Price + EMA20 / SMA50 / SMA200 + Detected Pattern Markers</span>
+              <div class="chart-header" style="flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span><strong id="bullishChartTitle">AAPL</strong> — Price + EMA20 / SMA50 / SMA200 + Markers</span>
+                  <div class="pill-group" id="bullishTimeframePills">
+                    <button class="pill" data-btf="15m">15m</button>
+                    <button class="pill" data-btf="1h">1h</button>
+                    <button class="pill" data-btf="4h">4h</button>
+                    <button class="pill active" data-btf="1d">1D</button>
+                    <button class="pill" data-btf="1w">1W</button>
+                  </div>
+                </div>
                 <span class="mono muted" id="bullishChartMeta">Loading...</span>
               </div>
               <div id="bullishChartContainer" style="height:330px;width:100%;"></div>

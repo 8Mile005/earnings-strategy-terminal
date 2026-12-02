@@ -21,6 +21,7 @@ const state = {
   acfLoadedOnce: false,
   bullishLoadedOnce: false,
   bullishChartInstance: null,
+  bullishTimeframe: "1d",
   bullishLibrary: [],
   bullishLibSummary: {},
   bullishLibCat: "ALL",
@@ -1514,7 +1515,11 @@ function renderBullishChart(data) {
     layout: { background: { color: "#111827" }, textColor: "#94a3b8" },
     grid: { vertLines: { color: "rgba(148,163,184,0.08)" }, horzLines: { color: "rgba(148,163,184,0.08)" } },
     rightPriceScale: { borderColor: "rgba(148,163,184,0.2)" },
-    timeScale: { borderColor: "rgba(148,163,184,0.2)" },
+    timeScale: {
+      borderColor: "rgba(148,163,184,0.2)",
+      timeVisible: Boolean(data.intraday),
+      secondsVisible: false,
+    },
     width: container.clientWidth || 680,
     height: 330,
   });
@@ -1563,8 +1568,9 @@ function renderBullishAnalysis(d) {
   document.getElementById("bullKpiPlan").textContent = `${fmtPrice(tp.entry_ref)} → ${fmtPrice(tp.target_2)}`;
   document.getElementById("bullKpiPlanSub").textContent = `Stop ${fmtPrice(tp.stop_loss)} (-${tp.risk_pct}%) · T1 ${fmtPrice(tp.target_1)} · ATR $${tp.atr14}`;
 
-  document.getElementById("bullishChartTitle").textContent = `${d.symbol} (${fmtPrice(tr.price)})`;
-  document.getElementById("bullishChartMeta").textContent = `As of ${d.as_of} · EMA20 ${fmtPrice(tr.ema20)} · SMA50 ${fmtPrice(tr.sma50)} · SMA200 ${fmtPrice(tr.sma200)}`;
+  const tfLbl = d.timeframe_label || (d.timeframe || "1D").toUpperCase();
+  document.getElementById("bullishChartTitle").textContent = `${d.symbol} · ${tfLbl} (${fmtPrice(tr.price)})`;
+  document.getElementById("bullishChartMeta").textContent = `${tfLbl} · As of ${d.as_of} · EMA20 ${fmtPrice(tr.ema20)} · SMA50 ${fmtPrice(tr.sma50)} · SMA200 ${fmtPrice(tr.sma200)}`;
   renderBullishChart(d);
 
   const badge = document.getElementById("bullishActiveBadge");
@@ -1616,9 +1622,10 @@ function renderBullishAnalysis(d) {
 async function runBullishAnalyze() {
   const sym = (document.getElementById("bullishSymInput").value || "AAPL").trim().toUpperCase();
   const lb = document.getElementById("bullishLookbackSelect").value || "5";
-  document.getElementById("bullishChartMeta").textContent = `Scanning ${sym}...`;
+  const tf = state.bullishTimeframe || "1d";
+  document.getElementById("bullishChartMeta").textContent = `Scanning ${sym} (${tf.toUpperCase()})...`;
   try {
-    const data = await apiFetch(`/api/bullish/analyze?symbol=${encodeURIComponent(sym)}&lookback_days=${encodeURIComponent(lb)}`);
+    const data = await apiFetch(`/api/bullish/analyze?symbol=${encodeURIComponent(sym)}&lookback_days=${encodeURIComponent(lb)}&timeframe=${encodeURIComponent(tf)}`);
     renderBullishAnalysis(data);
   } catch (err) {
     showToast(`Bullish Lab Error: ${err.message}`);
@@ -1758,6 +1765,7 @@ document.getElementById("btnBullishLoadEarningsPass").addEventListener("click", 
 });
 document.getElementById("bullishLibSearch").addEventListener("input", renderBullishLibrary);
 bindPillGroup("bullishLibCatPills", "cat", "bullishLibCat", renderBullishLibrary);
+bindPillGroup("bullishTimeframePills", "btf", "bullishTimeframe", runBullishAnalyze);
 
 // =========================================================================
 // MULTI-STRATEGY RECOMMENDATION AGENT (3:1 R:R EXECUTION ENGINE)

@@ -155,6 +155,22 @@ def test_bullish_patterns_and_leaderboard():
     assert res["trade_plan"]["stop_loss"] < res["trade_plan"]["entry_ref"]
     assert res["trade_plan"]["target_2"] > res["trade_plan"]["entry_ref"]
     assert len(res["candles"]) == 180
+    assert res["timeframe"] == "1d"
+    assert isinstance(res["candles"][0]["time"], str)
+
+    # Multi-timeframe intraday support (epoch ints for LightweightCharts)
+    intraday_idx = pd.date_range("2026-11-15 09:30", periods=100, freq="1h", tz="America/New_York")
+    df_intra = pd.DataFrame({
+        "Open": open_p[-100:],
+        "High": high[-100:],
+        "Low": low[-100:],
+        "Close": close[-100:],
+        "Volume": vol[-100:],
+    }, index=intraday_idx)
+    res_1h = analyze_bullish_dataframe(df_intra, lookback_days=5, symbol="TEST", timeframe="1h")
+    assert res_1h["timeframe"] == "1h"
+    assert res_1h["intraday"] is True
+    assert isinstance(res_1h["candles"][0]["time"], int)
 
 
 def test_recommendation_agent_3to1():

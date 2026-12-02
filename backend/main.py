@@ -252,8 +252,9 @@ def api_acf_screen(tickers: str = Query(default="GPI,ABG,LAD,AN,PAG,AAPL,MSFT,AM
 def api_bullish_analyze(
     symbol: str = Query(default="AAPL"),
     lookback_days: int = Query(default=5, ge=1, le=20),
+    timeframe: str = Query(default="1d"),
 ) -> Dict[str, Any]:
-    res = bullish_patterns.analyze_bullish_symbol(symbol, lookback_days=lookback_days)
+    res = bullish_patterns.analyze_bullish_symbol(symbol, lookback_days=lookback_days, timeframe=timeframe)
     if res.get("error"):
         raise HTTPException(status_code=404, detail=res["error"])
     return res

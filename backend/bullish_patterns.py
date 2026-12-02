@@ -628,16 +628,40 @@ def detect_all_patterns(df: pd.DataFrame) -> Tuple[Dict[str, np.ndarray], Dict[s
     return signals, ctx
 
 
-def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: str = "") -> Dict[str, Any]:
+def analyze_bullish_dataframe(
+    df: pd.DataFrame,
+    lookback_days: int = 5,
+    symbol: str = "",
+    timeframe: str = "1d",
+) -> Dict[str, Any]:
     """Analyze an OHLCV DataFrame for active/recent bullish setups, confluence score, and trade plan."""
     if df is None or df.empty or len(df) < 65:
         return {"symbol": symbol, "error": "Insufficient OHLCV history (need at least 65 bars)."}
 
-    df = df.sort_index().copy()
+    tf = (timeframe or "1d").lower()
+    if tf not in BULLISH_TIMEFRAMES:
+        tf = "1d"
+    is_intraday = bool(BULLISH_TIMEFRAMES[tf]["intraday"])
+
+    df = df[~df.index.duplicated(keep="last")].sort_index().copy()
     signals, ctx = detect_all_patterns(df)
     bench = _benchmark_lookup()
     n = len(df)
-    dates = [pd.Timestamp(dt).strftime("%Y-%m-%d") for dt in df.index]
+    dates: List[str] = []
+    chart_times: List[Any] = []
+    for dt in df.index:
+        ts = pd.Timestamp(dt)
+        if is_intraday:
+            if ts.tzinfo is None:
+                ts = ts.tz_localize("America/New_York")
+            else:
+                ts = ts.tz_convert("America/New_York")
+            dates.append(ts.strftime("%Y-%m-%d %H:%M"))
+            chart_times.append(int(ts.timestamp()))
+        else:
+            d_str = ts.strftime("%Y-%m-%d")
+            dates.append(d_str)
+            chart_times.append(d_str)
 
     lb = max(1, min(int(lookback_days), 20))
     active_signals: List[Dict[str, Any]] = []
@@ -662,6 +686,7 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
                 "pattern": pat_name,
                 "category": cat,
                 "trigger_date": dates[int(p)],
+                "chart_time": chart_times[int(p)],
                 "bars_ago": bars_ago,
                 "trigger_close": round(float(ctx["C"][int(p)]), 2),
                 "winrate_5d": wr5,
@@ -734,16 +759,16 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
     target_2 = round(last_c + 2.5 * risk, 2)
     risk_pct = round((risk / last_c) * 100.0, 2)
 
-    # Chart series (last 180 trading days)
+    # Chart series (last 180 bars)
     c_start = max(0, n - 180)
     candles = []
     ema20_series = []
     sma50_series = []
     sma200_series = []
     for idx in range(c_start, n):
-        t_str = dates[idx]
+        t_key = chart_times[idx]
         candles.append({
-            "time": t_str,
+            "time": t_key,
             "open": round(float(ctx["O"][idx]), 2),
             "high": round(float(ctx["H"][idx]), 2),
             "low": round(float(ctx["L"][idx]), 2),
@@ -751,27 +776,27 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
             "volume": int(ctx["V"][idx]),
         })
         if pd.notna(ctx["ema20"][idx]):
-            ema20_series.append({"time": t_str, "value": round(float(ctx["ema20"][idx]), 2)})
+            ema20_series.append({"time": t_key, "value": round(float(ctx["ema20"][idx]), 2)})
         if pd.notna(ctx["sma50"][idx]):
-            sma50_series.append({"time": t_str, "value": round(float(ctx["sma50"][idx]), 2)})
+            sma50_series.append({"time": t_key, "value": round(float(ctx["sma50"][idx]), 2)})
         if pd.notna(ctx["sma200"][idx]):
-            sma200_series.append({"time": t_str, "value": round(float(ctx["sma200"][idx]), 2)})
+            sma200_series.append({"time": t_key, "value": round(float(ctx["sma200"][idx]), 2)})
 
-    # Chart markers (last 90 bars, pick best signal per day so markers don't stack)
-    best_by_date: Dict[str, Dict[str, Any]] = {}
+    # Chart markers (last 90 bars, pick best signal per bar so markers don't stack)
+    best_by_time: Dict[Any, Dict[str, Any]] = {}
     for item in timeline:
         if item["bars_ago"] <= 90:
-            dt = item["trigger_date"]
-            if dt not in best_by_date or item["winrate_20d"] > best_by_date[dt]["winrate_20d"]:
-                best_by_date[dt] = item
+            ct = item["chart_time"]
+            if ct not in best_by_time or item["winrate_20d"] > best_by_time[ct]["winrate_20d"]:
+                best_by_time[ct] = item
     markers = []
-    for dt in sorted(best_by_date.keys()):
-        it = best_by_date[dt]
+    for ct in sorted(best_by_time.keys()):
+        it = best_by_time[ct]
         short_lbl = it["pattern"].split(":", 1)[-1].strip()
         if len(short_lbl) > 18:
             short_lbl = short_lbl[:17] + "…"
         markers.append({
-            "time": dt,
+            "time": ct,
             "position": "belowBar",
             "color": "#10b981" if it["winrate_20d"] >= 58 else "#38bdf8",
             "shape": "arrowUp",
@@ -780,6 +805,9 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
 
     return {
         "symbol": symbol.upper(),
+        "timeframe": tf,
+        "timeframe_label": BULLISH_TIMEFRAMES[tf]["label"],
+        "intraday": is_intraday,
         "as_of": dates[-1],
         "bars_analyzed": n,
         "lookback_days": lb,
@@ -819,35 +847,62 @@ def analyze_bullish_dataframe(df: pd.DataFrame, lookback_days: int = 5, symbol: 
     }
 
 
-def fetch_stock_ohlcv(symbol: str, period: str = "2y") -> Optional[pd.DataFrame]:
+BULLISH_TIMEFRAMES: Dict[str, Dict[str, Any]] = {
+    "15m": {"label": "15m", "period": "1mo", "yf_interval": "15m", "resample": None, "intraday": True},
+    "1h": {"label": "1h", "period": "3mo", "yf_interval": "60m", "resample": None, "intraday": True},
+    "4h": {"label": "4h", "period": "6mo", "yf_interval": "60m", "resample": "4h", "intraday": True},
+    "1d": {"label": "1D", "period": "2y", "yf_interval": "1d", "resample": None, "intraday": False},
+    "1w": {"label": "1W", "period": "5y", "yf_interval": "1wk", "resample": None, "intraday": False},
+}
+
+
+def fetch_stock_ohlcv(symbol: str, period: str = "2y", timeframe: str = "1d") -> Optional[pd.DataFrame]:
     sym = symbol.strip().upper().replace("/", "-").replace(".", "-")
+    tf = (timeframe or "1d").lower()
+    spec = BULLISH_TIMEFRAMES.get(tf, BULLISH_TIMEFRAMES["1d"])
+    cache_key = f"{sym}:{tf}"
     now = time.time()
+    ttl = 180 if spec["intraday"] else 600
     with _OHLCV_LOCK:
-        cached = _OHLCV_CACHE.get(sym)
-        if cached and now - cached[0] < 600:
+        cached = _OHLCV_CACHE.get(cache_key)
+        if cached and now - cached[0] < ttl:
             return cached[1]
     try:
-        hist = yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=True)
+        hist = yf.Ticker(sym).history(
+            period=spec["period"] if tf in BULLISH_TIMEFRAMES else period,
+            interval=spec["yf_interval"],
+            auto_adjust=True,
+        )
         if hist is None or hist.empty:
             return None
         hist = hist[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        if spec["resample"] == "4h":
+            hist = (
+                hist.resample("4h")
+                .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"})
+                .dropna()
+            )
+        hist = hist[~hist.index.duplicated(keep="last")].sort_index()
         with _OHLCV_LOCK:
             while len(_OHLCV_CACHE) >= _MAX_OHLCV_CACHE:
                 oldest = next(iter(_OHLCV_CACHE))
                 _OHLCV_CACHE.pop(oldest, None)
-            _OHLCV_CACHE[sym] = (now, hist)
+            _OHLCV_CACHE[cache_key] = (now, hist)
         return hist
     except Exception as exc:
-        logger.debug("Failed fetching OHLCV for %s: %s", sym, exc)
+        logger.debug("Failed fetching OHLCV for %s (%s): %s", sym, tf, exc)
         return None
 
 
-def analyze_bullish_symbol(symbol: str, lookback_days: int = 5) -> Dict[str, Any]:
+def analyze_bullish_symbol(symbol: str, lookback_days: int = 5, timeframe: str = "1d") -> Dict[str, Any]:
     sym = symbol.strip().upper()
-    df = fetch_stock_ohlcv(sym, period="2y")
+    tf = (timeframe or "1d").lower()
+    if tf not in BULLISH_TIMEFRAMES:
+        tf = "1d"
+    df = fetch_stock_ohlcv(sym, timeframe=tf)
     if df is None:
-        return {"symbol": sym, "error": f"Could not load market data for {sym}."}
-    return analyze_bullish_dataframe(df, lookback_days=lookback_days, symbol=sym)
+        return {"symbol": sym, "error": f"Could not load market data for {sym} ({tf})."}
+    return analyze_bullish_dataframe(df, lookback_days=lookback_days, symbol=sym, timeframe=tf)
 
 
 def screen_bullish_basket(tickers: List[str], lookback_days: int = 5) -> List[Dict[str, Any]]:
