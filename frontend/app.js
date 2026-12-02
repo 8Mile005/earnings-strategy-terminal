@@ -2203,7 +2203,7 @@ function renderTest5kDashboard(payload) {
   // Header & Sidebar badges
   const nextChk = ag.next_cycle_at ? ` · Next auto-check ${ag.next_cycle_at}` : " · Checks every 5m";
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 5K Autonomous Agent (${ag.state || "READY"}) · T+1 Rule · Auto-Trade ${ag.auto_enabled ? "ON" : "OFF"} · Cycle #${ag.cycle_count || 0}${nextChk}`;
+    `Test 5K Monthly Challenge (${ag.state || "READY"}) · 10-Trade Split ($500/slot) · T+1 · Cycle #${ag.cycle_count || 0}${nextChk}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
@@ -2259,7 +2259,7 @@ function renderTest5kDashboard(payload) {
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} OPEN</span>
-            <span class="t5k-bank-digits" style="color:#475569;">T+1 · 2% RISK</span>
+            <span class="t5k-bank-digits" style="color:#475569;">10% SLICE · T+1</span>
           </div>
         </div>
       </div>
@@ -2380,6 +2380,46 @@ function renderTest5kDashboard(payload) {
       </div>
     </div>
   `;
+
+  // Row 3: Monthly Growth (%) Diagram
+  const months = payload.monthly_growth || [];
+  const monthlyBox = document.getElementById("t5kMonthlyDiagram");
+  if (monthlyBox) {
+    const maxAbsPct = Math.max(10, ...months.map((m) => Math.abs(Number(m.growth_pct || 0))));
+    const curMonth = months[months.length - 1] || { label: "Current", growth_pct: acc.total_return_pct || 0, net_pnl: acc.total_pnl || 0 };
+    const monthBarsHtml = months
+      .map((m) => {
+        const gp = Number(m.growth_pct || 0);
+        const cls = gp > 0 ? "pos" : gp < 0 ? "neg" : "flat";
+        const barH = Math.max(18, Math.min(100, Math.round((Math.abs(gp) / maxAbsPct) * 86) + 14));
+        const gpStr = `${gp > 0 ? "+" : ""}${gp.toFixed(2)}%`;
+        const pnlStr = `${m.net_pnl >= 0 ? "+" : "-"}$${Math.abs(m.net_pnl).toFixed(0)}`;
+        return `
+          <div class="t5k-month-col" title="${m.label}: Start $${m.starting_equity} → End $${m.ending_equity} (${gpStr})">
+            <span class="t5k-month-pct ${cls}">${gpStr}</span>
+            <div class="t5k-month-track">
+              <div class="t5k-month-bar ${cls}" style="height:${barH}%;">${m.trades_count}T</div>
+            </div>
+            <div class="t5k-month-lbl">${m.label}</div>
+            <div class="t5k-month-sub">${pnlStr} · ${m.wins}W/${m.losses}L</div>
+          </div>`;
+      })
+      .join("");
+
+    monthlyBox.innerHTML = `
+      <div class="t5k-month-head">
+        <div>
+          <span class="t5k-card-title">Monthly Growth (%) Diagram — $5K 10-Trade Challenge</span>
+          <div style="font-size:12px;color:#64748b;margin-top:2px;">Tracks percentage portfolio growth per month across your 10-slot ($500 max/trade) 3:1 strategy executions.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span class="${Number(curMonth.growth_pct || 0) >= 0 ? "t5k-delta-pos" : "t5k-delta-neg"}">${curMonth.label}: ${Number(curMonth.growth_pct || 0) >= 0 ? "+" : ""}${Number(curMonth.growth_pct || 0).toFixed(2)}%</span>
+          <span class="t5k-chip-link">Cumulative: ${acc.total_return_pct >= 0 ? "+" : ""}${acc.total_return_pct}%</span>
+        </div>
+      </div>
+      <div class="t5k-month-grid">${monthBarsHtml}</div>
+    `;
+  }
 
   // Strategy Benchmark Leaderboard Table
   const sBody = document.getElementById("t5kStrategyBody");
@@ -2550,7 +2590,7 @@ document.getElementById("btnTest5kAutoToggle").addEventListener("click", async (
 });
 
 document.getElementById("btnTest5kReset").addEventListener("click", async () => {
-  if (!confirm("Reset Test 5K Demo Portfolio back to $5,000.00 and clear demo trades?")) return;
+  if (!confirm("Restart the $5,000 Monthly 10-Trade Challenge? (Clears Agent trades and preserves your personal Joint Journal trades.)")) return;
   try {
     const data = await apiFetch("/api/test5k/reset", { method: "POST" });
     state.test5kData = data;

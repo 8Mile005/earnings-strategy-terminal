@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -92,29 +93,35 @@ def _size_3to1_position(
     cash_balance: float,
     equity: float,
     risk_pct_per_trade: float,
+    max_positions: int = 10,
 ) -> Optional[Dict[str, float]]:
-    """Compute disciplined 3:1 share size within available demo cash without leverage."""
-    if entry <= 0 or stop_loss <= 0 or stop_loss >= entry or cash_balance < 60.0:
+    """Split equity evenly across up to 10 slots (~10% per trade) with strict 3:1 R:R."""
+    if entry <= 0 or stop_loss <= 0 or stop_loss >= entry or cash_balance < 45.0:
         return None
     risk_per_share = round(entry - stop_loss, 4)
     # Guarantee exact 3:1 TP distance
     exact_tp = round(entry + 3.0 * risk_per_share, 2)
     target_tp = take_profit if abs((take_profit - entry) / risk_per_share - 3.0) < 0.05 else exact_tp
 
-    target_risk_usd = max(25.0, equity * (risk_pct_per_trade / 100.0))
-    max_cap_usd = min(cash_balance * 0.96, max(950.0, equity * 0.21))
+    slots = max(1, int(max_positions or 10))
+    slot_budget = equity / slots  # $5,000 / 10 = $500 per trade slot (10% split)
+    max_cap_usd = min(cash_balance * 0.99, slot_budget * 1.02)
 
-    ideal_shares = target_risk_usd / risk_per_share
-    cap_shares = max_cap_usd / entry
-    shares = round(min(ideal_shares, cap_shares), 2)
+    # Size toward the 10% slot slice (bounded smoothly by risk budget if stop is wide)
+    target_risk_usd = max(20.0, equity * (risk_pct_per_trade / 100.0))
+    risk_capped_usd = (target_risk_usd / risk_per_share) * entry
+    target_alloc_usd = min(max_cap_usd, max(slot_budget * 0.85, risk_capped_usd))
+    shares = math.floor((target_alloc_usd / entry) * 100.0) / 100.0
+    if shares <= 0:
+        shares = round(max_cap_usd / entry, 3)
     if shares <= 0:
         return None
 
     alloc = round(shares * entry, 2)
     if alloc > cash_balance:
-        shares = round((cash_balance * 0.95) / entry, 2)
+        shares = math.floor(((cash_balance * 0.98) / entry) * 100.0) / 100.0
         alloc = round(shares * entry, 2)
-    if shares <= 0 or alloc < 50.0:
+    if shares <= 0 or alloc < 40.0:
         return None
 
     actual_risk = round(shares * (entry - stop_loss), 2)
@@ -305,7 +312,8 @@ class Test5KAgent:
             take_profit=tp,
             cash_balance=cash,
             equity=equity,
-            risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 2.0),
+            risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 1.0),
+            max_positions=int(acc.get("max_positions") or 10),
         )
         if not sized:
             raise ValueError(f"Insufficient available cash (${cash:.2f}) to size {sym}.")
@@ -345,14 +353,14 @@ class Test5KAgent:
             settings = get_settings()
             evaluated = main_agent.get_evaluated_stocks(settings)
             for row in evaluated:
-                if row.get("strategy_status") == "PASS" and (row.get("days_before_earnings") or 99) <= 2:
+                if row.get("strategy_status") == "PASS" and (row.get("days_before_earnings") or 99) <= 3:
                     sym = (row.get("ticker") or "").upper()
                     if sym and sym not in seen:
                         rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
                         if not rec.get("error"):
                             candidates.append(("Pre-Earnings Strategy", None, rec))
                             seen.add(sym)
-                if len(candidates) >= 2:
+                if len(candidates) >= 4:
                     break
         except Exception as exc:
             logger.debug("Test5K Pre-Earnings candidate gather note: %s", exc)
@@ -360,7 +368,7 @@ class Test5KAgent:
         # 2. Multi-Strategy, Bullish Ideas Lab, and ACF 10-K picks from RecommendationAgent cache (fast fallback if cold)
         basket_recs = (recommendation_agent._cached_scan or {}).get("recommendations")
         if not basket_recs:
-            quick_pool = ["ABG", "GPI", "LAD", "AAPL", "META", "NVDA"]
+            quick_pool = ["ABG", "GPI", "LAD", "AAPL", "META", "NVDA", "MSFT", "AMZN", "GOOGL", "LLY", "TSM", "AVGO"]
             basket_recs = []
             for sym in quick_pool:
                 if sym in seen:
@@ -407,11 +415,11 @@ class Test5KAgent:
             sync_res = self.sync_open_positions() if sync_first else {"checked": 0, "updated": 0, "tp_hits": 0, "sl_hits": 0}
             acc = get_test5k_account()
             open_trades = list_test5k_trades(status="OPEN", trader_role="AGENT", limit=100)
-            max_pos = int(acc.get("max_positions") or 5)
+            max_pos = int(acc.get("max_positions") or 10)
             cash = float(acc.get("cash_balance") or 0.0)
             opened_new: List[Dict[str, Any]] = []
 
-            if len(open_trades) < max_pos and cash >= 150.0:
+            if len(open_trades) < max_pos and cash >= 60.0:
                 open_syms = {t["ticker"] for t in open_trades}
                 candidates = self._gather_candidates()
                 unrealized = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_trades)
@@ -419,7 +427,7 @@ class Test5KAgent:
                 equity = cash + allocated + unrealized
 
                 for strat_name, _detail, rec in candidates:
-                    if len(open_trades) + len(opened_new) >= max_pos or cash < 150.0:
+                    if len(open_trades) + len(opened_new) >= max_pos or cash < 60.0:
                         break
                     sym = rec["symbol"]
                     if sym in open_syms:
@@ -436,7 +444,8 @@ class Test5KAgent:
                         take_profit=tp,
                         cash_balance=cash,
                         equity=equity,
-                        risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 2.0),
+                        risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 1.0),
+                        max_positions=max_pos,
                     )
                     if not sized:
                         continue
@@ -756,8 +765,76 @@ class Test5KAgent:
             "trades": all_trades,
         }
 
+    def compute_monthly_growth(self, trades: List[Dict[str, Any]], starting_balance: float = 5000.0) -> List[Dict[str, Any]]:
+        """Aggregate monthly portfolio P&L and exact % growth across every challenge month."""
+        current_ym = ny_today().strftime("%Y-%m")
+        buckets: Dict[str, Dict[str, Any]] = {}
+
+        def _ensure(ym: str) -> Dict[str, Any]:
+            if ym not in buckets:
+                try:
+                    dt = datetime.strptime(ym + "-01", "%Y-%m-%d")
+                    lbl = dt.strftime("%b %Y")
+                except Exception:
+                    lbl = ym
+                buckets[ym] = {
+                    "month": ym,
+                    "label": lbl,
+                    "realized_pnl": 0.0,
+                    "unrealized_pnl": 0.0,
+                    "trades_count": 0,
+                    "open_count": 0,
+                    "closed_count": 0,
+                    "wins": 0,
+                    "losses": 0,
+                }
+            return buckets[ym]
+
+        _ensure(current_ym)
+        for t in trades:
+            is_open = t["status"] == "OPEN"
+            ts = (t.get("opened_at") if is_open else (t.get("closed_at") or t.get("opened_at"))) or ""
+            ym = ts[:7] if len(ts) >= 7 and ts[4] == "-" else current_ym
+            b = _ensure(ym)
+            b["trades_count"] += 1
+            if is_open:
+                b["open_count"] += 1
+                b["unrealized_pnl"] = round(b["unrealized_pnl"] + float(t.get("unrealized_pnl") or 0.0), 2)
+            else:
+                b["closed_count"] += 1
+                rpnl = float(t.get("realized_pnl") or 0.0)
+                b["realized_pnl"] = round(b["realized_pnl"] + rpnl, 2)
+                if rpnl > 0:
+                    b["wins"] += 1
+                else:
+                    b["losses"] += 1
+
+        monthly_rows: List[Dict[str, Any]] = []
+        running_eq = float(starting_balance)
+        for ym in sorted(buckets.keys()):
+            b = buckets[ym]
+            net_pnl = round(b["realized_pnl"] + b["unrealized_pnl"], 2)
+            start_eq = round(running_eq, 2)
+            end_eq = round(start_eq + net_pnl, 2)
+            growth_pct = round((net_pnl / start_eq) * 100.0, 2) if start_eq > 0 else 0.0
+            cum_growth_pct = round(((end_eq - starting_balance) / starting_balance) * 100.0, 2) if starting_balance > 0 else 0.0
+            win_rate = round((b["wins"] / b["closed_count"]) * 100.0, 1) if b["closed_count"] > 0 else None
+            monthly_rows.append(
+                {
+                    **b,
+                    "net_pnl": net_pnl,
+                    "starting_equity": start_eq,
+                    "ending_equity": end_eq,
+                    "growth_pct": growth_pct,
+                    "cum_growth_pct": cum_growth_pct,
+                    "win_rate_pct": win_rate,
+                }
+            )
+            running_eq += b["realized_pnl"]
+        return monthly_rows
+
     def get_dashboard_payload(self) -> Dict[str, Any]:
-        """Build complete Test 5K Agent account KPIs, strategy analytics, equity curve, and agent ledger."""
+        """Build complete Test 5K Agent account KPIs, strategy analytics, monthly growth, and ledger."""
         acc = get_test5k_account()
         trades = self._enrich_t1_fields(list_test5k_trades(trader_role="AGENT", limit=500))
         open_trades = [t for t in trades if t["status"] == "OPEN"]
@@ -798,6 +875,8 @@ class Test5KAgent:
         if unrealized != 0 or not closed_trades:
             curve.append({"label": "Live", "equity": equity, "pnl": total_pnl})
 
+        monthly_growth = self.compute_monthly_growth(trades, starting_balance=starting)
+
         return {
             "agent": {
                 "name": "Test5KAgent",
@@ -824,8 +903,8 @@ class Test5KAgent:
                 "total_return_pct": total_return_pct,
                 "open_risk_1r": open_risk,
                 "open_target_3r": open_target_profit,
-                "max_positions": int(acc.get("max_positions") or 5),
-                "risk_pct_per_trade": float(acc.get("risk_pct_per_trade") or 2.0),
+                "max_positions": int(acc.get("max_positions") or 10),
+                "risk_pct_per_trade": float(acc.get("risk_pct_per_trade") or 1.0),
                 "open_count": len(open_trades),
                 "closed_count": len(closed_trades),
                 "total_trades": len(trades),
@@ -835,6 +914,7 @@ class Test5KAgent:
             },
             "best_strategy": best_strategy,
             "strategy_stats": strategy_stats,
+            "monthly_growth": monthly_growth,
             "equity_curve": curve,
             "trades": trades,
         }

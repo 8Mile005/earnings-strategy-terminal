@@ -194,6 +194,7 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         db.init_db()
         acc = db.reset_test5k_account(5000.0)
         assert acc["cash_balance"] == 5000.0
+        assert acc["max_positions"] == 10
 
         sized = _size_3to1_position(
             entry=100.0,
@@ -201,11 +202,13 @@ def test_test5k_agent_and_db(tmp_dir: Path):
             take_profit=115.0,
             cash_balance=5000.0,
             equity=5000.0,
-            risk_pct_per_trade=2.0,
+            risk_pct_per_trade=1.0,
+            max_positions=10,
         )
         assert sized is not None
         assert sized["rr_ratio"] == 3.0
         assert sized["take_profit"] == 115.0
+        assert 400.0 <= sized["allocated_capital"] <= 515.0  # 10-slot $500 split
 
         t1 = db.insert_test5k_trade({
             "ticker": "AAPL",
@@ -233,6 +236,8 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         assert payload["account"]["equity"] > 5000.0
         assert payload["best_strategy"]["strategy_name"] == "Bullish Ideas Lab"
         assert payload["best_strategy"]["win_rate_pct"] == 100.0
+        assert len(payload["monthly_growth"]) >= 1
+        assert payload["monthly_growth"][-1]["growth_pct"] > 0.0
 
         # T+1 Rule verification: buy today -> cannot sell same day; unlocks next trading day
         from datetime import date

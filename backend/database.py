@@ -206,8 +206,8 @@ def init_db() -> None:
                 starting_balance {float_t} NOT NULL DEFAULT 5000.0,
                 cash_balance {float_t} NOT NULL DEFAULT 5000.0,
                 auto_enabled INTEGER NOT NULL DEFAULT 1,
-                max_positions INTEGER NOT NULL DEFAULT 5,
-                risk_pct_per_trade {float_t} NOT NULL DEFAULT 2.0,
+                max_positions INTEGER NOT NULL DEFAULT 10,
+                risk_pct_per_trade {float_t} NOT NULL DEFAULT 1.0,
                 last_cycle_at TEXT,
                 updated_at TEXT NOT NULL
             )
@@ -268,7 +268,7 @@ def init_db() -> None:
         if not existing_t5k:
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 5, 2.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 10, 1.0, ?)",
                 (utc_now_iso(),),
             )
 
@@ -643,7 +643,7 @@ def get_test5k_account() -> Dict[str, Any]:
             now_iso = utc_now_iso()
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 5, 2.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 10, 1.0, ?)",
                 (now_iso,),
             )
             row = _exec(conn, "SELECT * FROM test5k_account WHERE id = 1").fetchone()
@@ -671,7 +671,7 @@ def update_test5k_account(
     return get_test5k_account()
 
 
-def reset_test5k_account(starting_balance: float = 5000.0) -> Dict[str, Any]:
+def reset_test5k_account(starting_balance: float = 5000.0, max_positions: int = 10) -> Dict[str, Any]:
     now_iso = utc_now_iso()
     bal = round(float(starting_balance), 2)
     with get_conn() as conn:
@@ -680,14 +680,16 @@ def reset_test5k_account(starting_balance: float = 5000.0) -> Dict[str, Any]:
             conn,
             """
             INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, last_cycle_at, updated_at)
-            VALUES (1, ?, ?, 1, 5, 2.0, NULL, ?)
+            VALUES (1, ?, ?, 1, ?, 1.0, NULL, ?)
             ON CONFLICT(id) DO UPDATE SET
                 starting_balance = excluded.starting_balance,
                 cash_balance = excluded.cash_balance,
+                max_positions = excluded.max_positions,
+                risk_pct_per_trade = excluded.risk_pct_per_trade,
                 last_cycle_at = NULL,
                 updated_at = excluded.updated_at
             """,
-            (bal, bal, now_iso),
+            (bal, bal, int(max_positions), now_iso),
         )
     return get_test5k_account()
 
