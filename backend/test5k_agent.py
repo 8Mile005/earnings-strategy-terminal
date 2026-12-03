@@ -33,8 +33,9 @@ from .database import (
     update_test5k_account,
     utc_now_iso,
 )
+from .macro_news import fetch_macro_environment
 from .market_data import NY_TZ, is_us_trading_day, ny_today
-from .recommendation_agent import recommendation_agent
+from .recommendation_agent import normalize_company_key, recommendation_agent
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ STRATEGY_NAMES = [
     "Bullish Ideas Lab",
     "ACF 10-K Valuation",
     "Multi-Strategy Consensus",
+    "Macro Long Suggestion",
 ]
 
 
@@ -327,13 +329,24 @@ class Test5KAgent:
     ) -> Dict[str, Any]:
         """Open a single real-market 3:1 demo trade in the $5K account."""
         sym = symbol.strip().upper()
-        open_trades = list_test5k_trades(status="OPEN", trader_role="AGENT", limit=50)
+        all_agent_trades = list_test5k_trades(trader_role="AGENT", limit=500)
+        open_trades = [t for t in all_agent_trades if t["status"] == "OPEN"]
         if any(t["ticker"] == sym for t in open_trades):
-            raise ValueError(f"{sym} already has an OPEN position in Test 5K.")
+            raise ValueError(f"{sym} already has an OPEN position in Test 10K.")
 
         rec = recommendation_agent.analyze_symbol(sym, entry_mode=entry_mode)
         if rec.get("error"):
             raise ValueError(rec["error"])
+
+        target_ck = rec.get("company_key") or normalize_company_key(sym, rec.get("name"))
+        dup_company = next(
+            (t for t in all_agent_trades if normalize_company_key(t["ticker"], t.get("company_name")) == target_ck),
+            None,
+        )
+        if dup_company:
+            raise ValueError(
+                f"One-Stock-Per-Company Rule: {rec.get('name') or sym} already has a bot trade ({dup_company['ticker']}). Only 1 stock per company is allowed."
+            )
 
         acc = get_test5k_account()
         cash = float(acc["cash_balance"])
@@ -382,6 +395,8 @@ class Test5KAgent:
                 "target_profit_amount": sized["target_profit_amount"],
                 "rr_ratio": sized["rr_ratio"],
                 "current_price": entry,
+                "why_taken": rec.get("why_taken"),
+                "macro_context": (rec.get("macro") or {}).get("summary"),
             }
         )
         return trade_row
@@ -457,7 +472,8 @@ class Test5KAgent:
         try:
             sync_res = self.sync_open_positions() if sync_first else {"checked": 0, "updated": 0, "tp_hits": 0, "sl_hits": 0}
             acc = get_test5k_account()
-            open_trades = list_test5k_trades(status="OPEN", trader_role="AGENT", limit=100)
+            all_agent_trades = list_test5k_trades(trader_role="AGENT", limit=500)
+            open_trades = [t for t in all_agent_trades if t["status"] == "OPEN"]
             max_pos = int(acc.get("max_positions") or 10)
             cash = float(acc.get("cash_balance") or 0.0)
             opened_new: List[Dict[str, Any]] = []
@@ -475,6 +491,10 @@ class Test5KAgent:
 
             if len(open_trades) < max_pos and cash >= 60.0:
                 open_syms = {t["ticker"] for t in open_trades}
+                traded_company_keys = {
+                    normalize_company_key(t["ticker"], t.get("company_name"))
+                    for t in all_agent_trades
+                }
                 candidates = self._gather_candidates()
                 unrealized = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_trades)
                 allocated = sum(float(t.get("allocated_capital") or 0.0) for t in open_trades)
@@ -484,7 +504,8 @@ class Test5KAgent:
                     if len(open_trades) + len(opened_new) >= max_pos or cash < 60.0:
                         break
                     sym = rec["symbol"]
-                    if sym in open_syms:
+                    cand_key = rec.get("company_key") or normalize_company_key(sym, rec.get("name"))
+                    if sym in open_syms or cand_key in traded_company_keys:
                         continue
                     plan = rec.get("market_plan") or rec.get("trade_plan")
                     entry = float(rec["live_price"])
@@ -524,18 +545,21 @@ class Test5KAgent:
                                 "target_profit_amount": sized["target_profit_amount"],
                                 "rr_ratio": sized["rr_ratio"],
                                 "current_price": entry,
+                                "why_taken": rec.get("why_taken"),
+                                "macro_context": (rec.get("macro") or {}).get("summary"),
                             }
                         )
                         opened_new.append(created)
                         open_syms.add(sym)
+                        traded_company_keys.add(cand_key)
                         cash = round(cash - sized["allocated_capital"], 2)
                     except Exception as exc:
-                        logger.debug("Skipping %s insert in Test5K: %s", sym, exc)
+                        logger.debug("Skipping %s insert in Test10K: %s", sym, exc)
 
             now_str = datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S EST")
             update_test5k_account(last_cycle_at=now_str)
             self.last_action_summary = (
-                f"Synced {sync_res['checked']} open · +{sync_res['tp_hits']} TP / -{sync_res['sl_hits']} SL · Opened {len(opened_new)} trades"
+                f"Synced {sync_res['checked']} open · +{sync_res['tp_hits']} TP / -{sync_res['sl_hits']} SL · Opened {len(opened_new)} unique-company trades"
             )
             self.state = "READY"
             gc.collect()
@@ -627,7 +651,24 @@ class Test5KAgent:
             t["opened_ny_date"] = opened_d.strftime("%Y-%m-%d")
             t["earliest_exit_date"] = earliest_d.strftime("%Y-%m-%d")
             t["can_sell_now"] = can_sell
-            t["trader_role"] = (t.get("trader_role") or "AGENT").upper()
+            role = (t.get("trader_role") or "AGENT").upper()
+            t["trader_role"] = role
+            t["company_key"] = normalize_company_key(t.get("ticker") or "", t.get("company_name"))
+            if not (t.get("why_taken") or "").strip():
+                sname = t.get("strategy_name") or "Multi-Strategy"
+                sdet = t.get("strategy_detail") or "3:1 risk-to-reward setup"
+                note = f" Note: {t['notes']}." if t.get("notes") else ""
+                if role == "USER":
+                    t["why_taken"] = (
+                        f"Personal {t.get('side') or 'LONG'} trade using {sname} ({sdet}), entering at ${float(t['entry_price']):.2f} "
+                        f"with stop at ${float(t['stop_loss']):.2f} and target at ${float(t['take_profit']):.2f}.{note}"
+                    )
+                else:
+                    t["why_taken"] = (
+                        f"Taken under {sname} ({sdet}) for {t.get('company_name') or t['ticker']}. "
+                        f"Entered at ${float(t['entry_price']):.2f} with protective stop at ${float(t['stop_loss']):.2f} (-1R) "
+                        f"and profit target at ${float(t['take_profit']):.2f} (+3R) under next-day holding rules.{note}"
+                    )
         return trades
 
     def add_user_journal_trade(
@@ -862,7 +903,7 @@ class Test5KAgent:
                 }
             )
 
-        dd_base = (total_capital_used if total_capital_used > 0 else 5000.0) + max(0.0, peak_pnl)
+        dd_base = (total_capital_used if total_capital_used > 0 else 10000.0) + max(0.0, peak_pnl)
         max_dd_pct = round((max_dd_usd / dd_base) * 100.0, 2) if (dd_base > 0 and max_dd_usd > 0) else 0.0
 
         best_strat = None
@@ -910,34 +951,49 @@ class Test5KAgent:
         }
 
     def get_joint_journal_payload(self) -> Dict[str, Any]:
-        """Return full side-by-side User vs Test 5K Agent analytics, chart series, and merged ledger."""
+        """Return 3-diagram comparison analytics (User vs Test 10K Bot vs Macro Long Suggesting Agent)."""
         all_trades = self._enrich_t1_fields(list_test5k_trades(limit=500))
         agent_trades = [t for t in all_trades if t["trader_role"] == "AGENT"]
         user_trades = [t for t in all_trades if t["trader_role"] == "USER"]
+        suggested_trades = [t for t in all_trades if t["trader_role"] == "SUGGESTED"]
 
         user_stats = self._summarize_cohort(user_trades)
         agent_stats = self._summarize_cohort(agent_trades)
+        suggested_stats = self._summarize_cohort(suggested_trades)
         acc = get_test5k_account()
 
         u_pnl = user_stats["total_pnl"]
         a_pnl = agent_stats["total_pnl"]
-        if abs(u_pnl - a_pnl) < 0.01:
+        s_pnl = suggested_stats["total_pnl"]
+        best_val = max(u_pnl, a_pnl, s_pnl)
+        if abs(u_pnl - a_pnl) < 0.01 and abs(a_pnl - s_pnl) < 0.01:
             leader = "TIED"
-        elif u_pnl > a_pnl:
+        elif best_val == u_pnl and u_pnl > max(a_pnl, s_pnl):
             leader = "YOU"
+        elif best_val == s_pnl and s_pnl > max(u_pnl, a_pnl):
+            leader = "MACRO AGENT"
         else:
-            leader = "AGENT"
+            leader = "TEST 10K BOT"
+
+        try:
+            macro_env = fetch_macro_environment(force_refresh=False)
+        except Exception:
+            macro_env = None
 
         return {
             "leader": leader,
             "pnl_diff": round(u_pnl - a_pnl, 2),
-            "agent_starting_balance": float(acc.get("starting_balance") or 5000.0),
+            "agent_starting_balance": float(acc.get("starting_balance") or 10000.0),
+            "unique_companies_agent": len({t["company_key"] for t in agent_trades}),
+            "unique_companies_suggested": len({t["company_key"] for t in suggested_trades}),
+            "macro_env": macro_env,
             "user": user_stats,
             "agent": agent_stats,
+            "suggested": suggested_stats,
             "trades": all_trades,
         }
 
-    def compute_monthly_growth(self, trades: List[Dict[str, Any]], starting_balance: float = 5000.0) -> List[Dict[str, Any]]:
+    def compute_monthly_growth(self, trades: List[Dict[str, Any]], starting_balance: float = 10000.0) -> List[Dict[str, Any]]:
         """Aggregate monthly portfolio P&L and exact % growth across every challenge month."""
         current_ym = ny_today().strftime("%Y-%m")
         buckets: Dict[str, Dict[str, Any]] = {}
@@ -1012,7 +1068,7 @@ class Test5KAgent:
         open_trades = [t for t in trades if t["status"] == "OPEN"]
         closed_trades = [t for t in trades if t["status"] != "OPEN"]
 
-        starting = float(acc.get("starting_balance") or 5000.0)
+        starting = float(acc.get("starting_balance") or 10000.0)
         cash = float(acc.get("cash_balance") or 0.0)
         allocated_open = round(sum(float(t.get("allocated_capital") or 0.0) for t in open_trades), 2)
         unrealized = round(sum(float(t.get("unrealized_pnl") or 0.0) for t in open_trades), 2)
@@ -1091,6 +1147,8 @@ class Test5KAgent:
                 "wins": wins,
                 "losses": losses,
                 "win_rate_pct": win_rate,
+                "unique_companies_count": len({t["company_key"] for t in trades}),
+                "open_unique_companies": len({t["company_key"] for t in open_trades}),
             },
             "best_strategy": best_strategy,
             "strategy_stats": strategy_stats,

@@ -90,14 +90,14 @@
 
         <button class="side-link" data-tab="test5k">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4h-4z"/></svg>
-          <span>Test 5K Demo</span>
-          <span class="side-pill" id="navTest5kBadge">$5K</span>
+          <span>Test 10K Demo</span>
+          <span class="side-pill" id="navTest5kBadge">$10K</span>
         </button>
 
         <button class="side-link" data-tab="journal">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="8" x2="16" y2="8"/><line x1="9" y1="12" x2="14" y2="12"/></svg>
           <span>Joint Journal</span>
-          <span class="side-pill" id="navJournalBadge">2 Charts</span>
+          <span class="side-pill" id="navJournalBadge">3 Diagrams</span>
         </button>
 
         <button class="side-link" data-tab="agent">
@@ -985,11 +985,29 @@
             </div>
           </div>
 
+          <div class="macro-pulse-card card" id="recMacroBanner">
+            <div class="muted" style="font-size:12px;">Loading live S&amp;P 500 trend &amp; economic news...</div>
+          </div>
+
           <div class="kpi-row" id="recKpiRow"></div>
 
           <div id="recDetailContainer">
             <div class="card" style="padding:28px;text-align:center;color:var(--text-muted);">
               Analyzing all strategies and generating 3:1 trade plans...
+            </div>
+          </div>
+
+          <!-- Suggesting Agent Function 2: Macro-Aware Long Trade Suggestions -->
+          <div class="card" style="padding:18px 20px;margin-top:16px;" id="recLongSuggestCard">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div>
+                <h3 style="font-size:15px;color:#fff;">Long-Trade Ideas Driven by S&amp;P 500, Economic News &amp; Full Analysis</h3>
+                <p class="muted" style="font-size:12px;">Picks the best LONG-only opportunities across all companies (1 stock per company) and records them as the 3rd diagram in your Joint Journal with full explanations.</p>
+              </div>
+              <button class="ctrl-btn-primary" id="btnSuggestLongMacro">Suggest Macro Longs &amp; Record to Journal</button>
+            </div>
+            <div class="long-pick-cards-grid" id="recLongSuggestGrid">
+              <div class="muted" style="font-size:12px;padding:10px 0;">Preparing macro &amp; fundamental long-trade picks...</div>
             </div>
           </div>
 
@@ -1036,15 +1054,15 @@
               <div>
                 <div class="t5k-eyebrow">
                   <span class="t5k-dot"></span>
-                  <span id="t5kStatusMeta">Test 5K Monthly Challenge · 10-Trade Split ($500/slot) · 3:1 · T+1</span>
+                  <span id="t5kStatusMeta">Test 10K Monthly Challenge · $1,000/slot (10 Trades) · 1 Stock per Company · Next-Day Rule</span>
                 </div>
-                <h1 class="t5k-title">Test 5K Monthly Challenge</h1>
+                <h1 class="t5k-title">Test 10K Monthly Challenge</h1>
               </div>
               <div class="t5k-actions">
                 <button class="t5k-btn-ghost" id="btnTest5kSync">Sync Live Prices</button>
                 <button class="t5k-btn-ghost" id="btnTest5kAutoToggle">Auto-Trade: ON</button>
                 <a class="t5k-btn-ghost" href="/api/test5k/export/csv" target="_blank">Export CSV</a>
-                <button class="t5k-btn-ghost danger" id="btnTest5kReset">Restart $5K Challenge</button>
+                <button class="t5k-btn-ghost danger" id="btnTest5kReset">Restart $10K Challenge</button>
                 <button class="t5k-btn-black" id="btnTest5kRun">+ Execute 3:1 Trades</button>
               </div>
             </div>
@@ -1063,8 +1081,8 @@
           <div class="card" style="padding:14px 16px;margin-top:16px;">
             <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
               <div>
-                <strong style="color:#fff;font-size:13.5px;">Open Custom 3:1 Demo Position ($5,000 Paper Wallet)</strong>
-                <div class="muted" style="font-size:11.5px;">Enters at live Yahoo Finance price, labels the exact strategy name, and locks Stop Loss (-1R) &amp; Take Profit (+3R).</div>
+                <strong style="color:#fff;font-size:13.5px;">Open Custom 3:1 Demo Position ($10,000 Paper Wallet · 1 Stock per Company)</strong>
+                <div class="muted" style="font-size:11.5px;">Enters at live Yahoo Finance price, enforces 1 stock per company, labels the strategy, and locks Stop Loss &amp; 3:1 Target.</div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <input id="t5kOrderSym" class="ctrl-input mono" value="NVDA" placeholder="Ticker (e.g. AAPL)" style="width:125px;text-transform:uppercase;" />
@@ -1169,35 +1187,41 @@
         <section class="tab-panel" id="tab-journal">
           <div class="page-head">
             <div>
-              <h1>Joint Trading Journal — Your Trades vs Test 5K Agent</h1>
-              <p class="muted">Log your personal trades alongside the autonomous Test 5K Agent and compare both equity &amp; outcome charts side-by-side.</p>
+              <h1>Joint Trading Journal — 3-Way Performance Comparison</h1>
+              <p class="muted">Compare your personal trades, the autonomous $10K Challenge Bot, and Macro Long Stock Suggestions side-by-side with clear plain-English reasoning.</p>
             </div>
             <div class="page-controls">
               <div class="pill-group" id="journalMetricPills">
-                <button class="pill active" data-jmetric="pnl">P&amp;L ($)</button>
-                <button class="pill" data-jmetric="r">R-Multiple</button>
+                <button class="pill active" data-jmetric="pnl">Profit ($)</button>
+                <button class="pill" data-jmetric="r">Risk Multiple</button>
               </div>
-              <a class="ctrl-btn" href="/api/test5k/export/csv" target="_blank">Export Joint CSV</a>
+              <button class="ctrl-btn" id="btnJournalSuggestLong">Suggest Macro Longs</button>
+              <a class="ctrl-btn" href="/api/test5k/export/csv" target="_blank">Export CSV</a>
               <button class="ctrl-btn-primary" id="btnJournalSync">Sync Live Market</button>
             </div>
           </div>
 
+          <!-- Live S&P 500 & Economic News Story Banner -->
+          <div class="macro-pulse-card card" id="journalMacroBanner">
+            <div class="muted" style="font-size:12px;">Reading S&amp;P 500 direction &amp; economic headlines...</div>
+          </div>
+
           <div class="kpi-row" id="journalKpiRow"></div>
 
-          <!-- 2 Side-by-Side Comparison Charts (Chart 1 = User, Chart 2 = Agent) -->
+          <!-- 3 Side-by-Side Comparison Diagrams (1 = YOU, 2 = TEST 10K BOT, 3 = MACRO LONG AGENT) -->
           <div class="journal-charts-grid">
             <div class="card journal-chart-card user-card">
               <div class="journal-chart-head">
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
                     <span class="badge badge-trader-you">YOU · PERSONAL</span>
-                    <span class="muted mono" id="jUserChartStat" style="font-size:11.5px;">0 trades</span>
+                    <span class="muted" id="jUserChartStat" style="font-size:11.5px;">No trades yet</span>
                   </div>
-                  <h3>Chart 1 — My Trades Performance &amp; Outcomes</h3>
+                  <h3>Diagram 1 — My Personal Trades</h3>
                 </div>
-                <div class="mono" style="text-align:right;">
-                  <strong id="jUserChartTotal" style="font-size:18px;">+$0.00</strong>
-                  <div class="muted" id="jUserChartSub" style="font-size:11px;">Cumulative curve + per-trade bars</div>
+                <div style="text-align:right;">
+                  <strong id="jUserChartTotal" style="font-size:17px;">+$0.00</strong>
+                  <div class="muted" id="jUserChartSub" style="font-size:11px;">Ready to log trades</div>
                 </div>
               </div>
               <div id="journalUserChart" class="journal-svg-box"></div>
@@ -1207,17 +1231,34 @@
               <div class="journal-chart-head">
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
-                    <span class="badge badge-trader-agent">AGENT · TEST 5K</span>
-                    <span class="muted mono" id="jAgentChartStat" style="font-size:11.5px;">0 trades</span>
+                    <span class="badge badge-trader-agent">BOT · $10K CHALLENGE</span>
+                    <span class="muted" id="jAgentChartStat" style="font-size:11.5px;">0 trades</span>
                   </div>
-                  <h3>Chart 2 — Agent Trades Performance &amp; Outcomes</h3>
+                  <h3>Diagram 2 — Test 10K Bot Trades</h3>
                 </div>
-                <div class="mono" style="text-align:right;">
-                  <strong id="jAgentChartTotal" style="font-size:18px;">+$0.00</strong>
-                  <div class="muted" id="jAgentChartSub" style="font-size:11px;">Cumulative curve + per-trade bars</div>
+                <div style="text-align:right;">
+                  <strong id="jAgentChartTotal" style="font-size:17px;">+$0.00</strong>
+                  <div class="muted" id="jAgentChartSub" style="font-size:11px;">1 stock per company rule</div>
                 </div>
               </div>
               <div id="journalAgentChart" class="journal-svg-box"></div>
+            </div>
+
+            <div class="card journal-chart-card suggested-card">
+              <div class="journal-chart-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                    <span class="badge badge-trader-suggested">AGENT · MACRO LONGS</span>
+                    <span class="muted" id="jSuggestChartStat" style="font-size:11.5px;">0 ideas</span>
+                  </div>
+                  <h3>Diagram 3 — Macro Long Picks</h3>
+                </div>
+                <div style="text-align:right;">
+                  <strong id="jSuggestChartTotal" style="font-size:17px;">+$0.00</strong>
+                  <div class="muted" id="jSuggestChartSub" style="font-size:11px;">SPX500 &amp; Economic News driven</div>
+                </div>
+              </div>
+              <div id="journalSuggestedChart" class="journal-svg-box"></div>
             </div>
           </div>
 
@@ -1339,19 +1380,20 @@
           <div class="card table-section">
             <div class="table-head-bar" style="flex-wrap:wrap;gap:10px;">
               <div>
-                <h3>Joint Trade Log (Your Trades + Test 5K Agent Trades)</h3>
-                <p class="muted" style="font-size:12px;">Click <strong>Edit</strong> on any trade to update prices, status, shares, fees, grade, psychology, or post-trade lessons.</p>
+                <h3>Joint Trade Log &amp; Explanations (Why Each Stock Was Taken)</h3>
+                <p class="muted" style="font-size:12px;">Every trade shows clear plain-English reasoning covering S&amp;P 500, economic news, and company analysis. Click <strong>Edit</strong> to update any detail.</p>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <div class="pill-group" id="journalRolePills">
                   <button class="pill active" data-jrole="ALL">All Trades</button>
                   <button class="pill" data-jrole="USER">My Trades (YOU)</button>
-                  <button class="pill" data-jrole="AGENT">Agent (Test 5K)</button>
+                  <button class="pill" data-jrole="AGENT">$10K Bot</button>
+                  <button class="pill" data-jrole="SUGGESTED">Macro Long Picks</button>
                 </div>
                 <select id="journalFilterStatus" class="ctrl-select">
                   <option value="ALL">All Statuses</option>
-                  <option value="OPEN">Open Only</option>
-                  <option value="CLOSED">Closed Only</option>
+                  <option value="OPEN">Active / Open</option>
+                  <option value="CLOSED">Completed</option>
                 </select>
               </div>
             </div>
@@ -1359,26 +1401,20 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Trader</th>
-                    <th>Ticker</th>
-                    <th>Side</th>
-                    <th>Strategy / Setup</th>
-                    <th>Status</th>
-                    <th>Grade / Psy</th>
-                    <th class="num">Entry</th>
-                    <th class="num">Live / Exit</th>
-                    <th class="num">SL (-1R)</th>
-                    <th class="num">TP (+3R)</th>
-                    <th class="num">Shares</th>
-                    <th class="num">Fees</th>
-                    <th class="num">P&amp;L ($)</th>
-                    <th class="num">R / %</th>
-                    <th>Thesis &amp; Lessons</th>
+                    <th>Cohort</th>
+                    <th>Company</th>
+                    <th>Direction</th>
+                    <th>Strategy &amp; Setup</th>
+                    <th>Outcome</th>
+                    <th>Price Journey (Stop → Target)</th>
+                    <th class="num">Result ($)</th>
+                    <th>Grade &amp; Mindset</th>
+                    <th>Why This Trade Was Taken</th>
                     <th>Action</th>
                   </tr>
                 </thead>
                 <tbody id="journalTradesBody">
-                  <tr><td colspan="16" class="empty-state">Loading Joint Journal...</td></tr>
+                  <tr><td colspan="10" class="empty-state">Loading Joint Journal...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1639,6 +1675,10 @@
 
         <div class="journal-edit-preview mono" id="jEditPreview"></div>
 
+        <label style="display:block;margin-top:10px;">
+          <span>Why This Trade Was Taken (Plain-English Explanation)</span>
+          <textarea id="jEditWhyTaken" rows="2" class="textarea-input" placeholder="Macro SPX500 context, economic news alignment, and company edge..."></textarea>
+        </label>
         <label style="display:block;margin-top:10px;">
           <span>Thesis / Execution Notes</span>
           <textarea id="jEditNotes" rows="2" class="textarea-input" placeholder="Setup thesis, catalysts, invalidation trigger..."></textarea>

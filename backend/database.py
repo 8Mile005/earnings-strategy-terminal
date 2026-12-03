@@ -203,8 +203,8 @@ def init_db() -> None:
             f"""
             CREATE TABLE IF NOT EXISTS test5k_account (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                starting_balance {float_t} NOT NULL DEFAULT 5000.0,
-                cash_balance {float_t} NOT NULL DEFAULT 5000.0,
+                starting_balance {float_t} NOT NULL DEFAULT 10000.0,
+                cash_balance {float_t} NOT NULL DEFAULT 10000.0,
                 auto_enabled INTEGER NOT NULL DEFAULT 1,
                 max_positions INTEGER NOT NULL DEFAULT 10,
                 risk_pct_per_trade {float_t} NOT NULL DEFAULT 1.0,
@@ -248,6 +248,8 @@ def init_db() -> None:
                 emotion_tag TEXT,
                 fees {float_t} NOT NULL DEFAULT 0.0,
                 lessons TEXT,
+                why_taken TEXT,
+                macro_context TEXT,
                 opened_at TEXT NOT NULL,
                 closed_at TEXT,
                 last_checked_at TEXT
@@ -264,6 +266,8 @@ def init_db() -> None:
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS emotion_tag TEXT")
             _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS fees {float_t} NOT NULL DEFAULT 0.0")
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS lessons TEXT")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS why_taken TEXT")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS macro_context TEXT")
         else:
             cols = {r["name"] for r in _exec(conn, "PRAGMA table_info(test5k_trades)").fetchall()}
             if "trader_role" not in cols:
@@ -282,18 +286,30 @@ def init_db() -> None:
                 _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN fees {float_t} NOT NULL DEFAULT 0.0")
             if "lessons" not in cols:
                 _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN lessons TEXT")
+            if "why_taken" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN why_taken TEXT")
+            if "macro_context" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN macro_context TEXT")
 
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_status ON test5k_trades(status)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_strategy ON test5k_trades(strategy_name)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_ticker ON test5k_trades(ticker)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_role ON test5k_trades(trader_role)")
 
-        existing_t5k = _exec(conn, "SELECT id FROM test5k_account WHERE id = 1").fetchone()
+        existing_t5k = _exec(conn, "SELECT id, starting_balance, cash_balance FROM test5k_account WHERE id = 1").fetchone()
         if not existing_t5k:
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 10, 1.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 10000.0, 10000.0, 1, 10, 1.0, ?)",
                 (utc_now_iso(),),
+            )
+        elif float(existing_t5k["starting_balance"] or 0.0) < 10000.0:
+            delta = round(10000.0 - float(existing_t5k["starting_balance"] or 0.0), 2)
+            expanded_cash = round(float(existing_t5k["cash_balance"] or 0.0) + delta, 2)
+            _exec(
+                conn,
+                "UPDATE test5k_account SET starting_balance = 10000.0, cash_balance = ?, updated_at = ? WHERE id = 1",
+                (expanded_cash, utc_now_iso()),
             )
 
 
@@ -667,7 +683,7 @@ def get_test5k_account() -> Dict[str, Any]:
             now_iso = utc_now_iso()
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 5000.0, 5000.0, 1, 10, 1.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 10000.0, 10000.0, 1, 10, 1.0, ?)",
                 (now_iso,),
             )
             row = _exec(conn, "SELECT * FROM test5k_account WHERE id = 1").fetchone()
@@ -695,7 +711,7 @@ def update_test5k_account(
     return get_test5k_account()
 
 
-def reset_test5k_account(starting_balance: float = 5000.0, max_positions: int = 10) -> Dict[str, Any]:
+def reset_test5k_account(starting_balance: float = 10000.0, max_positions: int = 10) -> Dict[str, Any]:
     now_iso = utc_now_iso()
     bal = round(float(starting_balance), 2)
     with get_conn() as conn:
@@ -799,7 +815,7 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
     with get_conn() as conn:
         if role == "AGENT":
             acc = _exec(conn, "SELECT cash_balance FROM test5k_account WHERE id = 1").fetchone()
-            cash = float(acc["cash_balance"]) if acc else 5000.0
+            cash = float(acc["cash_balance"]) if acc else 10000.0
             if alloc > cash + 0.05:
                 raise ValueError(f"Insufficient cash balance (${cash:.2f}) for allocation (${alloc:.2f}).")
             new_cash = round(max(0.0, cash - alloc), 2)
@@ -817,8 +833,8 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 risk_amount, target_profit_amount, rr_ratio, current_price, unrealized_pnl,
                 status, exit_price, realized_pnl, return_pct, r_multiple, exit_reason,
                 trader_role, notes, side, setup_tag, execution_grade, emotion_tag, fees, lessons,
-                opened_at, closed_at, last_checked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                why_taken, macro_context, opened_at, closed_at, last_checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """,
             (
@@ -852,6 +868,8 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
                 trade.get("emotion_tag"),
                 m["fees"],
                 trade.get("lessons"),
+                trade.get("why_taken"),
+                trade.get("macro_context"),
                 trade.get("opened_at") or now_iso,
                 closed_at,
                 now_iso,
@@ -947,16 +965,17 @@ def update_joint_journal_trade(trade_id: int, updates: Dict[str, Any]) -> Option
         emotion_tag = updates["emotion_tag"] if "emotion_tag" in updates else cur.get("emotion_tag")
         notes = updates["notes"] if "notes" in updates else cur.get("notes")
         lessons = updates["lessons"] if "lessons" in updates else cur.get("lessons")
+        why_taken = updates["why_taken"] if "why_taken" in updates else cur.get("why_taken")
 
         if role != "USER":
             _exec(
                 conn,
                 """
                 UPDATE test5k_trades
-                SET setup_tag = ?, execution_grade = ?, emotion_tag = ?, notes = ?, lessons = ?, last_checked_at = ?
+                SET setup_tag = ?, execution_grade = ?, emotion_tag = ?, notes = ?, lessons = ?, why_taken = ?, last_checked_at = ?
                 WHERE id = ?
                 """,
-                (setup_tag, exec_grade, emotion_tag, notes, lessons, now_iso, trade_id),
+                (setup_tag, exec_grade, emotion_tag, notes, lessons, why_taken, now_iso, trade_id),
             )
             saved = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
             return dict(saved)
@@ -1001,6 +1020,7 @@ def update_joint_journal_trade(trade_id: int, updates: Dict[str, Any]) -> Option
             status=raw_status, exit_px=exit_px, cur_px=cur.get("current_price") or entry,
         )
 
+        comp_name = cur.get("company_name") if ticker == cur["ticker"] and cur.get("company_name") else ticker
         _exec(
             conn,
             """
@@ -1011,17 +1031,17 @@ def update_joint_journal_trade(trade_id: int, updates: Dict[str, Any]) -> Option
                 current_price = ?, unrealized_pnl = ?, status = ?, exit_price = ?,
                 realized_pnl = ?, return_pct = ?, r_multiple = ?,
                 setup_tag = ?, execution_grade = ?, emotion_tag = ?, fees = ?,
-                notes = ?, lessons = ?, opened_at = ?, closed_at = ?, last_checked_at = ?
+                notes = ?, lessons = ?, why_taken = ?, opened_at = ?, closed_at = ?, last_checked_at = ?
             WHERE id = ?
             """,
             (
-                ticker, ticker, strategy_name, side,
+                ticker, comp_name, strategy_name, side,
                 entry, sl, tp, shares,
                 m["allocated_capital"], m["risk_amount"], m["target_profit_amount"], m["rr_ratio"],
                 m["current_price"], m["unrealized_pnl"], raw_status, exit_px,
                 m["realized_pnl"], m["return_pct"], m["r_multiple"],
                 setup_tag, exec_grade, emotion_tag, fees,
-                notes, lessons, opened_at, closed_at, now_iso, trade_id,
+                notes, lessons, why_taken, opened_at, closed_at, now_iso, trade_id,
             ),
         )
         saved = _exec(conn, "SELECT * FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
@@ -1032,7 +1052,7 @@ def delete_user_journal_trade(trade_id: int) -> bool:
     with get_conn() as conn:
         cur = _exec(
             conn,
-            "DELETE FROM test5k_trades WHERE id = ? AND COALESCE(trader_role, 'AGENT') = 'USER'",
+            "DELETE FROM test5k_trades WHERE id = ? AND COALESCE(trader_role, 'AGENT') IN ('USER', 'SUGGESTED')",
             (trade_id,),
         )
         return cur.rowcount > 0

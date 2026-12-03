@@ -12,6 +12,7 @@ from __future__ import annotations
 import gc
 import logging
 import math
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,7 +21,13 @@ from typing import Any, Dict, List, Optional
 
 from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
-from .database import compute_analytics, get_settings
+from .database import (
+    compute_analytics,
+    get_settings,
+    insert_test5k_trade,
+    list_test5k_trades,
+)
+from .macro_news import fetch_macro_environment, score_stock_macro_fit
 from .market_data import NY_TZ, enrich_ticker
 from .strategy import evaluate_strategy
 
@@ -40,6 +47,66 @@ DEFAULT_UNIVERSE = [
     "LAD",
     "ABG",
 ]
+
+LONG_CORE_UNIVERSE = [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "LLY",
+    "COST",
+    "V",
+    "MA",
+    "JPM",
+    "UNH",
+    "AVGO",
+    "HD",
+    "XOM",
+]
+
+_DUAL_CLASS_COMPANY_MAP = {
+    "GOOG": "alphabet",
+    "GOOGL": "alphabet",
+    "BRK.A": "berkshire hathaway",
+    "BRK.B": "berkshire hathaway",
+    "BRK-A": "berkshire hathaway",
+    "BRK-B": "berkshire hathaway",
+    "FOXA": "fox",
+    "FOX": "fox",
+    "NWSA": "news corp",
+    "NWS": "news corp",
+    "BF.A": "brown forman",
+    "BF.B": "brown forman",
+    "BF-A": "brown forman",
+    "BF-B": "brown forman",
+    "UHAL": "u haul",
+    "UHAL.B": "u haul",
+}
+
+
+def normalize_company_key(ticker: str, company_name: Optional[str] = None) -> str:
+    """Canonical company identifier so dual-class or repeat tickers of one company are treated as ONE company."""
+    sym = (ticker or "").strip().upper()
+    if sym in _DUAL_CLASS_COMPANY_MAP:
+        return _DUAL_CLASS_COMPANY_MAP[sym]
+
+    raw = (company_name or "").strip().lower()
+    if raw and raw != sym.lower():
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", raw)
+        stop_words = {
+            "inc", "incorporated", "corp", "corporation", "co", "company",
+            "ltd", "limited", "plc", "holdings", "holding", "group",
+            "the", "class", "cl", "a", "b", "c", "nv", "sa", "ag", "lp",
+        }
+        tokens = [w for w in cleaned.split() if w not in stop_words]
+        if tokens:
+            return " ".join(tokens[:3])
+
+    # Fallback: strip class suffix (.B / -B) from ticker symbol
+    base = re.split(r"[.\-]", sym)[0]
+    return base.lower()
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -171,6 +238,10 @@ class RecommendationAgent:
         self._is_running: bool = False
         self._cached_scan: Optional[Dict[str, Any]] = None
         self._cached_at: float = 0.0
+        self._cached_long_scan: Optional[Dict[str, Any]] = None
+        self._cached_long_at: float = 0.0
+        self._long_run_lock = threading.Lock()
+        self._long_running: bool = False
         self.state: str = "IDLE"
         self.last_duration_sec: Optional[float] = None
         self.last_error: Optional[str] = None
@@ -206,11 +277,13 @@ class RecommendationAgent:
         symbol: str,
         entry_mode: str = "market",
         market_ctx: Optional[Dict[str, Any]] = None,
+        macro_env: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Analyze one symbol across Earnings + Bullish Ideas Lab + ACF 10-K + History Edge."""
+        """Analyze one symbol across Earnings + Bullish Ideas Lab + ACF 10-K + SPX500/Economic News."""
         sym = symbol.strip().upper()
         settings = get_settings()
         ctx = market_ctx or acf_data_fetcher.fetch_market_context()
+        macro = macro_env or fetch_macro_environment()
 
         earnings_res: Dict[str, Any] = {}
         bullish_res: Dict[str, Any] = {}
@@ -397,16 +470,43 @@ class RecommendationAgent:
             or earnings_res.get("company_name")
             or sym
         )
+        sector_name = str(
+            (acf_res or {}).get("sector")
+            or earnings_res.get("sector")
+            or ""
+        )
+        nd_ebitda = ((acf_res or {}).get("lo3") or {}).get("nd_ebitda") if acf_available else None
+        macro_fit = score_stock_macro_fit(
+            symbol=sym,
+            sector=sector_name,
+            above_sma200=b_trend.get("above_sma200") if b_trend else None,
+            perf_quarter=earnings_res.get("perf_quarter"),
+            upside_pct=round(acf_upside * 100.0, 1) if acf_upside is not None else None,
+            nd_ebitda=nd_ebitda,
+            macro_env=macro,
+        )
+        rationale.append(f"SPX500 & Economic News: {macro_fit['summary']}")
+
+        long_why_taken = (
+            f"Macro & S&P 500: {macro_fit['summary']} "
+            f"Fundamental Check: {rationale[2] if len(rationale) > 2 else 'Technical momentum backed'}. "
+            f"Technical & Pattern Setup: {rationale[1] if len(rationale) > 1 else rationale[0]} "
+            f"Plan: Long entry at ${active_plan['entry']:.2f}, protective stop at ${active_plan['stop_loss']:.2f} (-{active_plan['risk_pct']:.1f}%), targeting ${active_plan['take_profit']:.2f} (+{active_plan['reward_pct']:.1f}% = 3:1 reward)."
+        )
 
         return {
             "symbol": sym,
             "name": company_name,
+            "sector": sector_name,
+            "company_key": normalize_company_key(sym, company_name),
             "live_price": round(float(live_price), 2),
             "action": action,
             "composite_score": composite,
             "aligned_count": aligned_count,
             "total_engines": total_engines,
             "aligned_engines": engines_bullish,
+            "macro": macro_fit,
+            "why_taken": long_why_taken,
             "trade_plan": active_plan,
             "market_plan": market_plan,
             "pullback_plan": pullback_plan,
@@ -516,15 +616,20 @@ class RecommendationAgent:
         try:
             universe = self._build_candidate_universe(custom_tickers)
             ctx = acf_data_fetcher.fetch_market_context()
+            macro_env = fetch_macro_environment(force_refresh=force_refresh)
             rows: List[Dict[str, Any]] = []
+            seen_companies: set[str] = set()
 
             with ThreadPoolExecutor(max_workers=2) as ex:
-                futs = {ex.submit(self.analyze_symbol, sym, "market", ctx): sym for sym in universe}
+                futs = {ex.submit(self.analyze_symbol, sym, "market", ctx, macro_env): sym for sym in universe}
                 for fut in as_completed(futs):
                     try:
                         res = fut.result()
                         if not res.get("error"):
-                            rows.append(res)
+                            ck = res.get("company_key") or normalize_company_key(res["symbol"], res.get("name"))
+                            if ck not in seen_companies:
+                                seen_companies.add(ck)
+                                rows.append(res)
                     except Exception as exc:
                         logger.debug("Recommendation candidate failed (%s): %s", futs[fut], exc)
             gc.collect()
@@ -551,10 +656,11 @@ class RecommendationAgent:
                     "name": "RecommendationAgent",
                     "state": self.state,
                     "rr_target": "3:1",
-                    "engines": ["Earnings Strategy", "Bullish Ideas Lab (67)", "ACF 10-K Valuation", "Performance Lab"],
+                    "engines": ["Earnings Strategy", "Bullish Ideas Lab (67)", "ACF 10-K Valuation", "SPX500 & Economic News"],
                     "last_duration_sec": self.last_duration_sec,
                     "scanned_at": datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S EST"),
                 },
+                "macro_env": macro_env,
                 "summary": {
                     "scanned_count": len(rows),
                     "strong_buy_count": strong_buys,
@@ -574,6 +680,225 @@ class RecommendationAgent:
             self.state = "ERROR"
             self.last_error = str(exc)
             raise
+
+    @staticmethod
+    def _long_trade_score(item: Dict[str, Any]) -> float:
+        """Rank a candidate specifically for a Long trade combining fundamentals, trend, and SPX500 macro fit."""
+        st = item.get("strategies") or {}
+        acf = st.get("acf") or {}
+        bull = st.get("bullish") or {}
+        earn = st.get("earnings") or {}
+        macro = item.get("macro") or {}
+
+        comp = float(item.get("composite_score") or 50.0)
+        acf_s = float(acf.get("score_pct") or comp)
+        upside = float(acf.get("upside_pct") or 0.0)
+        macro_s = float(macro.get("macro_fit_score") or 55.0)
+        above_200 = bool(bull.get("sma200") and float(item.get("live_price") or 0.0) > float(bull.get("sma200")))
+
+        score = 0.40 * comp + 0.28 * acf_s + 0.22 * macro_s + 0.10 * float(earn.get("score_pct") or 50.0)
+        if above_200:
+            score += 6.0
+        if upside > 10.0:
+            score += min(10.0, upside * 0.25)
+        if item.get("action") == "AVOID":
+            score -= 22.0
+        elif item.get("action") in ("STRONG BUY", "BUY"):
+            score += 5.0
+        return round(_clamp(score, 0.0, 99.0), 1)
+
+    def suggest_long_term_trades(
+        self,
+        force_refresh: bool = False,
+        record_to_journal: bool = True,
+        max_picks: int = 5,
+    ) -> Dict[str, Any]:
+        """Function 2 of Suggesting Agent: SPX500 & Economic-News-driven Long Trade Suggestions + Journal logging."""
+        now = time.time()
+        with self._lock:
+            if (
+                not force_refresh
+                and not record_to_journal
+                and self._cached_long_scan is not None
+                and (now - self._cached_long_at) < self.cache_ttl_sec
+            ):
+                return self._cached_long_scan
+
+        macro_env = fetch_macro_environment(force_refresh=force_refresh)
+        ctx = acf_data_fetcher.fetch_market_context()
+
+        # Start with cached basket analyses if fresh, then fill with Long Core compounders (max 14 symbols total)
+        by_sym: Dict[str, Dict[str, Any]] = {}
+        cached_recs = (self._cached_scan or {}).get("recommendations") or []
+        for item in cached_recs:
+            if not item.get("error"):
+                by_sym[item["symbol"]] = item
+
+        to_analyze: List[str] = []
+        pool = list(dict.fromkeys(list(by_sym.keys()) + LONG_CORE_UNIVERSE))[:16]
+        for sym in pool:
+            if sym not in by_sym or force_refresh:
+                to_analyze.append(sym)
+
+        if to_analyze:
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                futs = {ex.submit(self.analyze_symbol, sym, "auto", ctx, macro_env): sym for sym in to_analyze}
+                for fut in as_completed(futs):
+                    try:
+                        res = fut.result()
+                        if not res.get("error"):
+                            by_sym[res["symbol"]] = res
+                    except Exception as exc:
+                        logger.debug("Long suggest analysis failed (%s): %s", futs[fut], exc)
+            gc.collect()
+
+        # Deduplicate strictly: only 1 stock per company, and only LONG bullish/constructive setups
+        seen_companies: set[str] = set()
+        ranked_longs: List[Dict[str, Any]] = []
+        for item in by_sym.values():
+            ck = item.get("company_key") or normalize_company_key(item["symbol"], item.get("name"))
+            if ck in seen_companies:
+                continue
+            seen_companies.add(ck)
+            long_score = self._long_trade_score(item)
+            if item.get("action") == "AVOID" and long_score < 58.0:
+                continue
+            plan = item.get("market_plan") or item.get("trade_plan") or {}
+            if not plan or (plan.get("stop_loss") or 0) >= (plan.get("entry") or 0):
+                continue
+
+            macro_summary = (item.get("macro") or {}).get("summary") or macro_env["plain_summary"]
+            st_acf = (item.get("strategies") or {}).get("acf") or {}
+            st_bull = (item.get("strategies") or {}).get("bullish") or {}
+            fv_txt = (
+                f"Fundamental 10-K Fair Value is ${st_acf['blended_fv']:.2f} ({st_acf.get('upside_pct', 0):+.1f}% potential)."
+                if st_acf.get("blended_fv")
+                else "Technical & earnings quality momentum is constructive."
+            )
+            bull_txt = (
+                f"Bullish Ideas Lab flagged '{st_bull['top_pattern']}' ({st_bull.get('winrate_20d')}% historical win rate)."
+                if st_bull.get("top_pattern")
+                else f"Trend confluence stands at {st_bull.get('score_pct', 0):.0f}/100."
+            )
+            why_taken = (
+                f"Macro & S&P 500: {macro_summary} "
+                f"Company & Valuation: {fv_txt} {bull_txt} "
+                f"Long 3:1 Plan: Buy near ${plan['entry']:.2f} with stop at ${plan['stop_loss']:.2f} (-{plan['risk_pct']:.1f}%) "
+                f"targeting ${plan['take_profit']:.2f} (+{plan['reward_pct']:.1f}%)."
+            )
+
+            ranked_longs.append(
+                {
+                    **item,
+                    "long_score": long_score,
+                    "why_taken": why_taken,
+                    "macro_context": macro_env["plain_summary"],
+                    "trade_plan": plan,
+                }
+            )
+
+        ranked_longs.sort(key=lambda x: (x["long_score"], x.get("composite_score") or 0.0), reverse=True)
+        top_suggestions = ranked_longs[:max_picks]
+
+        newly_logged = 0
+        if record_to_journal and top_suggestions:
+            existing_suggested = list_test5k_trades(trader_role="SUGGESTED", limit=200)
+            open_suggested = [t for t in existing_suggested if t["status"] == "OPEN"]
+            used_companies = {normalize_company_key(t["ticker"], t.get("company_name")) for t in existing_suggested}
+
+            for pick in top_suggestions:
+                if len(open_suggested) + newly_logged >= max(5, max_picks):
+                    break
+                ck = pick.get("company_key") or normalize_company_key(pick["symbol"], pick.get("name"))
+                if ck in used_companies:
+                    continue
+                plan = pick["trade_plan"]
+                entry = round(float(pick["live_price"]), 2)
+                sl = round(float(plan["stop_loss"]), 2)
+                risk_ps = max(0.01, round(entry - sl, 4))
+                tp = round(entry + 3.0 * risk_ps, 2)
+                shares = round(1000.0 / entry, 4)  # $1,000 benchmark slice (10% of $10K reference)
+                alloc = round(shares * entry, 2)
+                try:
+                    insert_test5k_trade(
+                        {
+                            "ticker": pick["symbol"],
+                            "company_name": pick.get("name") or pick["symbol"],
+                            "strategy_name": "Macro Long Suggestion",
+                            "strategy_detail": f"SPX500 ({macro_env['regime']}) · Score {pick['long_score']}/100",
+                            "action_signal": "LONG_SUGGEST",
+                            "composite_score": pick["long_score"],
+                            "entry_price": entry,
+                            "stop_loss": sl,
+                            "take_profit": tp,
+                            "shares": shares,
+                            "allocated_capital": alloc,
+                            "risk_amount": round(risk_ps * shares, 2),
+                            "target_profit_amount": round((tp - entry) * shares, 2),
+                            "rr_ratio": 3.0,
+                            "current_price": entry,
+                            "trader_role": "SUGGESTED",
+                            "side": "LONG",
+                            "setup_tag": f"Macro {macro_env['regime']}",
+                            "execution_grade": "A" if pick["long_score"] >= 70 else "B",
+                            "emotion_tag": "Calm / Planned",
+                            "notes": f"SPX500 Macro Fit {(pick.get('macro') or {}).get('macro_fit_score', 60)}/100 · {pick.get('action')}",
+                            "why_taken": pick["why_taken"],
+                            "macro_context": macro_env["plain_summary"],
+                        }
+                    )
+                    used_companies.add(ck)
+                    newly_logged += 1
+                except Exception as exc:
+                    logger.debug("Skipping SUGGESTED insert for %s: %s", pick["symbol"], exc)
+
+        payload = {
+            "agent": "RecommendationAgent · Macro Long Suggester",
+            "mode": "LONG_ONLY_3TO1",
+            "macro_env": macro_env,
+            "suggestions": top_suggestions,
+            "all_ranked_count": len(ranked_longs),
+            "newly_logged_to_journal": newly_logged,
+            "generated_at": datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M EST"),
+        }
+        with self._lock:
+            self._cached_long_scan = payload
+            self._cached_long_at = time.time()
+        return payload
+
+    def start_background_long_scan(self, force_refresh: bool = False, record_to_journal: bool = True) -> None:
+        with self._long_run_lock:
+            if self._long_running:
+                return
+            self._long_running = True
+
+        def _job() -> None:
+            try:
+                self.suggest_long_term_trades(force_refresh=force_refresh, record_to_journal=record_to_journal)
+            except Exception as exc:
+                logger.warning("Background macro long suggestion failed: %s", exc)
+            finally:
+                with self._long_run_lock:
+                    self._long_running = False
+
+        threading.Thread(target=_job, name="RecAgentLongSuggest", daemon=True).start()
+
+    def get_long_suggestions_or_start(self, force_refresh: bool = False, record_to_journal: bool = True) -> Dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            cached = self._cached_long_scan
+            fresh = cached is not None and (now - self._cached_long_at) < self.cache_ttl_sec
+        if fresh and not force_refresh:
+            return {**cached, "warming": False}
+        self.start_background_long_scan(force_refresh=force_refresh, record_to_journal=record_to_journal)
+        if cached is not None:
+            return {**cached, "warming": True}
+        return {
+            "warming": True,
+            "macro_env": fetch_macro_environment(force_refresh=False),
+            "suggestions": [],
+            "newly_logged_to_journal": 0,
+        }
 
     def start_background_scan(self, force_refresh: bool = False) -> None:
         """Launch a single background 3:1 basket scan without blocking HTTP callers."""
@@ -611,11 +936,12 @@ class RecommendationAgent:
 
         return {
             "warming": True,
+            "macro_env": fetch_macro_environment(force_refresh=False),
             "agent": {
                 "name": "RecommendationAgent",
                 "state": self.state if self.state != "IDLE" else "SCANNING",
                 "rr_target": "3:1",
-                "engines": ["Earnings Strategy", "Bullish Ideas Lab (67)", "ACF 10-K Valuation", "Performance Lab"],
+                "engines": ["Earnings Strategy", "Bullish Ideas Lab (67)", "ACF 10-K Valuation", "SPX500 & Economic News"],
                 "last_duration_sec": self.last_duration_sec,
                 "scanned_at": cached["agent"].get("scanned_at") if cached else None,
             },
@@ -631,16 +957,16 @@ class RecommendationAgent:
         }
 
     def warm_in_background(self, delay_sec: float = 5.0) -> None:
-        """Wait for MainMarketAgent boot scan to finish before warming 3:1 recommendations."""
+        """Wait for MainMarketAgent boot scan to finish before warming 3:1 & Macro Long recommendations."""
         def _worker() -> None:
             time.sleep(delay_sec)
-            # Wait up to 150s so MainMarketAgent finishes its yfinance scan first (prevents 512MB RAM spike)
             waited = 0.0
             while waited < 150.0 and main_agent.state in ("INITIALIZING", "SCANNING", "UPDATING_OUTCOMES"):
                 time.sleep(2.5)
                 waited += 2.5
             try:
                 self.run_basket_recommendations(force_refresh=False)
+                self.suggest_long_term_trades(force_refresh=False, record_to_journal=True, max_picks=5)
             except Exception as exc:
                 logger.debug("Background recommendation warm failed: %s", exc)
 

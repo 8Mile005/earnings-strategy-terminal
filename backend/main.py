@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
+from .macro_news import fetch_macro_environment
 from .recommendation_agent import recommendation_agent
 from .test5k_agent import test5k_agent
 from .database import (
@@ -318,6 +319,39 @@ def api_analyze_recommendation(
     return res
 
 
+@app.get("/api/macro")
+def api_get_macro_news(refresh: bool = Query(default=False)) -> Dict[str, Any]:
+    try:
+        return fetch_macro_environment(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/recommendations/long-suggest")
+def api_get_long_suggestions() -> Dict[str, Any]:
+    try:
+        return recommendation_agent.get_long_suggestions_or_start(force_refresh=False, record_to_journal=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/recommendations/long-suggest/run")
+def api_run_long_suggestions() -> Dict[str, Any]:
+    try:
+        return recommendation_agent.get_long_suggestions_or_start(force_refresh=True, record_to_journal=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/joint-journal/suggest-long")
+def api_journal_suggest_long() -> Dict[str, Any]:
+    try:
+        res = recommendation_agent.get_long_suggestions_or_start(force_refresh=True, record_to_journal=True)
+        return {**res, "journal": test5k_agent.get_joint_journal_payload()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 class Test5KExecuteRequest(BaseModel):
     symbol: str
     strategy_name: Optional[str] = None
@@ -417,6 +451,7 @@ class JointJournalUpdateRequest(BaseModel):
     exit_price: Optional[float] = None
     notes: Optional[str] = None
     lessons: Optional[str] = None
+    why_taken: Optional[str] = None
     opened_at: Optional[str] = None
     closed_at: Optional[str] = None
 
@@ -497,7 +532,7 @@ def api_update_test5k_settings(req: Test5KSettingsRequest) -> Dict[str, Any]:
 
 @app.post("/api/test5k/reset")
 def api_reset_test5k() -> Dict[str, Any]:
-    reset_test5k_account(starting_balance=5000.0)
+    reset_test5k_account(starting_balance=10000.0)
     return test5k_agent.get_dashboard_payload()
 
 
@@ -511,7 +546,7 @@ def api_export_test5k_csv() -> StreamingResponse:
         "Composite Score", "Entry Price", "Stop Loss (-1R)", "Take Profit (+3R)",
         "Shares", "Fees ($)", "Allocated ($)", "Risk 1R ($)", "Target 3R ($)", "R:R",
         "Current/Exit Price", "Status", "Realized/Unrealized P&L ($)",
-        "Return (%)", "R-Multiple", "Notes", "Post-Trade Lessons", "Opened At", "Closed At", "Exit Reason",
+        "Return (%)", "R-Multiple", "Notes", "Post-Trade Lessons", "Why Taken (Explanation)", "Macro Context", "Opened At", "Closed At", "Exit Reason",
     ])
     for t in list_test5k_trades(limit=5000):
         pnl = t.get("realized_pnl") if t.get("status") != "OPEN" else t.get("unrealized_pnl")
@@ -524,6 +559,7 @@ def api_export_test5k_csv() -> StreamingResponse:
             t.get("shares"), t.get("fees") or 0.0, t.get("allocated_capital"), t.get("risk_amount"),
             t.get("target_profit_amount"), t.get("rr_ratio"), px, t.get("status"),
             pnl, t.get("return_pct"), t.get("r_multiple"), t.get("notes"), t.get("lessons") or "",
+            t.get("why_taken") or "", t.get("macro_context") or "",
             t.get("opened_at"), t.get("closed_at"), t.get("exit_reason"),
         ])
     output.seek(0)

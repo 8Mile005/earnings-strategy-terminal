@@ -194,6 +194,7 @@ function switchTab(tab) {
   if (tab === "recommendations" && !state.recLoadedOnce) {
     state.recLoadedOnce = true;
     loadRecommendations(false);
+    loadLongSuggestions(false);
   }
   if (tab === "test5k") {
     const firstLoad = !state.test5kLoadedOnce;
@@ -2033,7 +2034,176 @@ function renderRecTable() {
   });
 }
 
+function buildMiniSparkSvg(values, stroke = "#38bdf8") {
+  const pts = values && values.length >= 2 ? values : [100, 101];
+  const w = 110, h = 28, pad = 3;
+  const minV = Math.min(...pts), maxV = Math.max(...pts), span = Math.max(0.01, maxV - minV);
+  const poly = pts
+    .map((v, i) => {
+      const x = pad + (i / (pts.length - 1)) * (w - pad * 2);
+      const y = pad + (1 - (v - minV) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline points="${poly}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function renderMacroPulseBanner(containerId, macro) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (!macro) {
+    el.innerHTML = `<div class="muted" style="font-size:12px;">Fetching live S&amp;P 500 direction and economic headlines...</div>`;
+    return;
+  }
+  const spx = macro.spx || {};
+  const vix = macro.vix || {};
+  const tnx = macro.treasury_10y || {};
+  const regime = macro.regime || "Constructive Selective";
+  const regCls = regime.includes("Risk-On")
+    ? "badge-pass"
+    : regime.includes("Defensive")
+    ? "badge-fail"
+    : regime.includes("Mixed")
+    ? "badge-watch"
+    : "badge-buy";
+  const spxUp = Number(spx.change_5d_pct || 0) >= 0;
+  const newsHtml = (macro.headlines || [])
+    .slice(0, 4)
+    .map((n) => {
+      const sCls = n.sentiment === "Supportive" ? "text-emerald" : n.sentiment === "Cautious" ? "text-rose" : "muted";
+      return `
+        <div class="macro-news-chip">
+          <div style="display:flex;justify-content:space-between;gap:6px;margin-bottom:3px;font-size:10.5px;">
+            <strong style="color:#7dd3fc;">${escHtml(n.topic || "Economy")}</strong>
+            <span class="${sCls}" style="font-weight:600;">${escHtml(n.sentiment || "Neutral")}</span>
+          </div>
+          <div>${escHtml(n.title)}</div>
+        </div>`;
+    })
+    .join("");
+
+  el.innerHTML = `
+    <div class="macro-top-row">
+      <div style="flex:1;min-width:260px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge ${regCls}">${escHtml(regime)}</span>
+          <strong style="color:#fff;font-size:14px;">S&amp;P 500 &amp; Economic Pulse</strong>
+          <span class="muted" style="font-size:11.5px;">Favors: ${escHtml(macro.preferred_style || "Quality setups")}</span>
+        </div>
+        <div class="macro-story-text">${escHtml(macro.plain_summary || "")}</div>
+      </div>
+      <div class="macro-metrics-strip">
+        <div class="macro-stat-pill">
+          ${buildMiniSparkSvg(spx.spark, spxUp ? "#10b981" : "#f43f5e")}
+          <div>
+            <div style="font-size:10px;color:var(--text-dim);">S&amp;P 500</div>
+            <strong class="mono">${spx.price ? Number(spx.price).toLocaleString() : "—"}</strong>
+            <span class="${spxUp ? "text-emerald" : "text-rose"}" style="font-size:11px;margin-left:3px;">${Number(spx.change_5d_pct || 0) >= 0 ? "+" : ""}${Number(spx.change_5d_pct || 0).toFixed(1)}% wk</span>
+          </div>
+        </div>
+        <div class="macro-stat-pill">
+          <div>
+            <div style="font-size:10px;color:var(--text-dim);">Volatility (VIX)</div>
+            <strong>${escHtml(vix.mood || "Calm")}</strong>
+            <span class="muted" style="font-size:11px;margin-left:3px;">(${vix.level ?? "—"})</span>
+          </div>
+        </div>
+        <div class="macro-stat-pill">
+          <div>
+            <div style="font-size:10px;color:var(--text-dim);">10Y Treasury</div>
+            <strong>${tnx.yield_pct !== null && tnx.yield_pct !== undefined ? `${tnx.yield_pct}%` : "—"}</strong>
+            <span class="muted" style="font-size:11px;margin-left:3px;">${tnx.change_5d_bps > 0 ? "rising" : tnx.change_5d_bps < 0 ? "cooling" : "steady"}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    ${newsHtml ? `<div class="macro-news-grid">${newsHtml}</div>` : ""}`;
+}
+
+function renderLongSuggestions(payload) {
+  const grid = document.getElementById("recLongSuggestGrid");
+  if (!grid) return;
+  if (payload?.macro_env) renderMacroPulseBanner("recMacroBanner", payload.macro_env);
+  const picks = payload?.suggestions || [];
+  if (!picks.length) {
+    grid.innerHTML = `<div class="muted" style="font-size:12px;padding:10px 0;">${payload?.warming ? "Evaluating S&P 500 trend, economic headlines, 10-K fair value, and pattern setups for top Long picks..." : "Click 'Suggest Macro Longs & Record to Journal' to generate & save fresh Long picks."}</div>`;
+    return;
+  }
+  grid.innerHTML = picks
+    .map((p) => {
+      const plan = p.trade_plan || p.market_plan || {};
+      const mScore = Number((p.macro || {}).macro_fit_score || 60);
+      const lScore = Number(p.long_score || p.composite_score || 65);
+      return `
+        <div class="long-pick-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:15px;color:#fff;">${escHtml(p.symbol)}</strong>
+                <span class="badge badge-side-long">LONG IDEA</span>
+                <span class="badge ${recActionBadgeClass(p.action)}">${escHtml(p.action)}</span>
+              </div>
+              <div class="muted" style="font-size:11.5px;margin-top:2px;">${escHtml(p.name || p.symbol)} · Live $${Number(p.live_price || 0).toFixed(2)}</div>
+            </div>
+            <div style="text-align:right;">
+              <strong class="text-sky" style="font-size:14px;">${lScore}/100</strong>
+              <div class="muted" style="font-size:10.5px;">Macro Fit ${mScore}/100</div>
+            </div>
+          </div>
+          <div class="viz-meter-track" title="Long Conviction Strength">
+            <div class="viz-meter-fill sky" style="width:${Math.min(100, Math.max(15, lScore))}%;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#cbd5e1;">
+            <span>Stop: <strong class="text-rose">$${Number(plan.stop_loss || 0).toFixed(2)}</strong></span>
+            <span>Enter: <strong>$${Number(plan.entry || p.live_price || 0).toFixed(2)}</strong></span>
+            <span>3:1 Goal: <strong class="text-emerald">$${Number(plan.take_profit || 0).toFixed(2)}</strong></span>
+          </div>
+          <div class="why-taken-inline">${escHtml(p.why_taken || "")}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+async function loadLongSuggestions(forceRun = false) {
+  const grid = document.getElementById("recLongSuggestGrid");
+  const btn = document.getElementById("btnSuggestLongMacro");
+  if (btn && forceRun) {
+    btn.disabled = true;
+    btn.textContent = "Analyzing SPX500 & Longs...";
+  }
+  try {
+    let data = await apiFetch(forceRun ? "/api/recommendations/long-suggest/run" : "/api/recommendations/long-suggest", {
+      method: forceRun ? "POST" : "GET",
+    });
+    if (data.macro_env) renderMacroPulseBanner("recMacroBanner", data.macro_env);
+    renderLongSuggestions(data);
+    if (data.warming) {
+      for (let i = 0; i < 24; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const poll = await apiFetch("/api/recommendations/long-suggest");
+        if (!poll.warming || (poll.suggestions || []).length > 0) {
+          data = poll;
+          renderLongSuggestions(poll);
+          if (!poll.warming) break;
+        }
+      }
+    }
+    if (forceRun && !data.warming) {
+      showToast(`Generated ${data.suggestions?.length || 0} Macro Long picks and synced Journal Diagram 3.`);
+      if (state.journalLoadedOnce) loadJointJournal(false);
+    }
+  } catch (err) {
+    if (grid) grid.innerHTML = `<div class="muted" style="font-size:12px;">Macro Long Suggest note: ${escHtml(err.message)}</div>`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Suggest Macro Longs & Record to Journal";
+    }
+  }
+}
+
 function renderRecommendationsView() {
+  if (state.recData?.macro_env) renderMacroPulseBanner("recMacroBanner", state.recData.macro_env);
   renderRecKpis(state.recData);
   renderRecDetail(state.recSelected || state.recData?.summary?.top_pick);
   renderRecTable();
@@ -2131,7 +2301,11 @@ async function analyzeRecommendationTicker(symOverride = null) {
   }
 }
 
-document.getElementById("btnRunRecAgent").addEventListener("click", () => loadRecommendations(true));
+document.getElementById("btnRunRecAgent").addEventListener("click", () => {
+  loadRecommendations(true);
+  loadLongSuggestions(true);
+});
+document.getElementById("btnSuggestLongMacro").addEventListener("click", () => loadLongSuggestions(true));
 document.getElementById("btnAnalyzeRecTicker").addEventListener("click", () => analyzeRecommendationTicker());
 document.getElementById("recSymInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") analyzeRecommendationTicker();
@@ -2210,10 +2384,10 @@ function renderTest5kDashboard(payload) {
 
   // Header & Sidebar badges
   const marketStatusTxt = ag.market_open
-    ? `MARKET OPEN (${ag.ny_time || ""}) · Next check ${ag.next_cycle_at || "5m"}`
-    : `Market ${ag.market_session || "CLOSED"} · Opens ${ag.next_market_open || "09:30 EST"}`;
+    ? `Market Open (${ag.ny_time || ""}) · Next scan ${ag.next_cycle_at || "5m"}`
+    : `Market ${ag.market_session || "Closed"} · Next open ${ag.next_market_open || "09:30 EST"}`;
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 5K Smart Agent (${ag.state || "READY"}) · 10-Trade Split · T+1 · ${marketStatusTxt}`;
+    `Test 10K Smart Bot (${ag.state || "READY"}) · 1 Stock per Company (${acc.unique_companies_count || 0} unique) · ${marketStatusTxt}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
@@ -2233,7 +2407,7 @@ function renderTest5kDashboard(payload) {
   const r = 58;
   const c = 2 * Math.PI * r;
   const arcTotal = c * 0.75; // 270 degree gauge matching picture
-  const eqBase = Math.max(1, acc.equity || 5000);
+  const eqBase = Math.max(1, acc.equity || 10000);
   const cashRatio = Math.max(0.08, Math.min(0.85, acc.cash_balance / eqBase));
   const posRatio = Math.max(0.05, Math.min(0.85 - cashRatio, acc.allocated_capital / eqBase));
   const targetRatio = Math.max(0.06, 1.0 - cashRatio - posRatio);
@@ -2247,7 +2421,7 @@ function renderTest5kDashboard(payload) {
     <!-- Card 1: Account Card (Purple-Platinum Split Debit Card + Balances) -->
     <div class="t5k-card">
       <div class="t5k-card-head">
-        <span class="t5k-card-title">My demo account</span>
+        <span class="t5k-card-title">My $10K Challenge Account</span>
         <button class="t5k-chip-link" onclick="document.getElementById('t5kOrderSym').focus()">+ Open trade</button>
       </div>
       <div class="t5k-bank-card">
@@ -2255,29 +2429,29 @@ function renderTest5kDashboard(payload) {
           <div style="display:flex;align-items:center;gap:6px;">
             <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.9);display:inline-block;"></span>
             <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.45);margin-left:-8px;display:inline-block;"></span>
-            <span style="font-size:10px;font-weight:700;letter-spacing:0.04em;opacity:0.95;">TEST 5K</span>
+            <span style="font-size:10px;font-weight:700;letter-spacing:0.04em;opacity:0.95;">TEST 10K</span>
           </div>
           <div>
             <div style="font-size:16px;font-weight:800;margin-bottom:2px;">$${Number(acc.equity).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-            <div class="t5k-bank-digits">**** 5000</div>
+            <div class="t5k-bank-digits">**** 1000</div>
           </div>
         </div>
         <div class="t5k-bank-right">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#0f172a;">3:1 DEMO</strong>
+            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#0f172a;">3:1 BOT</strong>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} OPEN</span>
-            <span class="t5k-bank-digits" style="color:#475569;">10% SLICE · T+1</span>
+            <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} ACTIVE</span>
+            <span class="t5k-bank-digits" style="color:#475569;">1 STOCK / CO</span>
           </div>
         </div>
       </div>
       <div>
         <div class="t5k-ledger-row"><span>Starting Capital</span><strong>$${Number(acc.starting_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
-        <div class="t5k-ledger-row"><span>Available Cash</span><strong>$${Number(acc.cash_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
-        <div class="t5k-ledger-row"><span>Capital in Trades</span><strong>$${Number(acc.allocated_capital).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
-        <div class="t5k-ledger-row"><span>Settled Win Rate</span><strong>${acc.win_rate_pct !== null ? `${acc.win_rate_pct}% (${acc.wins}W/${acc.losses}L)` : `${acc.open_count} Open (Live)`}</strong></div>
+        <div class="t5k-ledger-row"><span>Cash Ready to Deploy</span><strong>$${Number(acc.cash_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
+        <div class="t5k-ledger-row"><span>Unique Companies Traded</span><strong>${acc.unique_companies_count || 0} companies (Strict 1/Company)</strong></div>
+        <div class="t5k-ledger-row"><span>Win Rate Track Record</span><strong>${acc.win_rate_pct !== null ? `${acc.win_rate_pct}% (${acc.wins} Won · ${acc.losses} Stopped)` : `${acc.open_count} Active Now`}</strong></div>
       </div>
     </div>
 
@@ -2341,7 +2515,7 @@ function renderTest5kDashboard(payload) {
   `;
 
   // Row 2: Equity Return Spline Card + Signature Solid Electric Violet Best Strategy Card
-  const curveVals = curve.map((p) => Number(p.equity || 5000));
+  const curveVals = curve.map((p) => Number(p.equity || 10000));
   const lastCurveLbl = curve.length ? curve[curve.length - 1].label : "Live";
   const pnlSign = acc.total_pnl >= 0 ? "+" : "-";
   const pnlAbs = Math.abs(acc.total_pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -2419,8 +2593,8 @@ function renderTest5kDashboard(payload) {
     monthlyBox.innerHTML = `
       <div class="t5k-month-head">
         <div>
-          <span class="t5k-card-title">Monthly Growth (%) Diagram — $5K 10-Trade Challenge</span>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;">Tracks percentage portfolio growth per month across your 10-slot ($500 max/trade) 3:1 strategy executions.</div>
+          <span class="t5k-card-title">Monthly Growth (%) Diagram — $10K 10-Trade Challenge</span>
+          <div style="font-size:12px;color:#64748b;margin-top:2px;">Visualizes monthly growth across up to 10 slots ($1,000 target slice per company) under the strict 1-stock-per-company rule.</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span class="${Number(curMonth.growth_pct || 0) >= 0 ? "t5k-delta-pos" : "t5k-delta-neg"}">${curMonth.label}: ${Number(curMonth.growth_pct || 0) >= 0 ? "+" : ""}${Number(curMonth.growth_pct || 0).toFixed(2)}%</span>
@@ -2604,12 +2778,12 @@ document.getElementById("btnTest5kAutoToggle").addEventListener("click", async (
 });
 
 document.getElementById("btnTest5kReset").addEventListener("click", async () => {
-  if (!confirm("Restart the $5,000 Monthly 10-Trade Challenge? (Clears Agent trades and preserves your personal Joint Journal trades.)")) return;
+  if (!confirm("Restart the $10,000 Monthly 10-Trade Challenge? (Resets bot trades cleanly to $10,000 while keeping your Personal & Macro Long Journal history.)")) return;
   try {
     const data = await apiFetch("/api/test5k/reset", { method: "POST" });
     state.test5kData = data;
     renderTest5kDashboard(data);
-    showToast("Test 5K account reset cleanly to $5,000.00.");
+    showToast("Test 10K account reset cleanly to $10,000.00.");
   } catch (err) {
     showToast(`Reset error: ${err.message}`);
   }
@@ -2809,66 +2983,100 @@ function renderProBreakdownCard(title, subtitle, items) {
     </div>`;
 }
 
+function renderPriceJourneyVisual(t, livePx) {
+  const entry = Number(t.entry_price || 0);
+  const sl = Number(t.stop_loss || 0);
+  const tp = Number(t.take_profit || 0);
+  const px = Number(livePx || entry);
+  const isShort = (t.side || "LONG").toUpperCase() === "SHORT";
+  const span = Math.max(0.01, Math.abs(tp - sl));
+  const rawPct = isShort ? ((sl - px) / span) * 100 : ((px - sl) / span) * 100;
+  const pct = Math.max(4, Math.min(96, Math.round(rawPct)));
+  const entryPct = isShort ? ((sl - entry) / span) * 100 : ((entry - sl) / span) * 100;
+  const fillCls = px === entry ? "sky" : isShort ? (px < entry ? "pos" : "neg") : (px > entry ? "pos" : "neg");
+  return `
+    <div style="min-width:155px;">
+      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#94a3b8;margin-bottom:3px;">
+        <span>Stop <strong class="text-rose">$${sl.toFixed(0)}</strong></span>
+        <span style="color:#fff;">Now <strong>$${px.toFixed(2)}</strong></span>
+        <span>Goal <strong class="text-emerald">$${tp.toFixed(0)}</strong></span>
+      </div>
+      <div class="viz-meter-track" style="height:7px;margin-top:0;position:relative;" title="Entry $${entry.toFixed(2)} · ${Number(t.shares || 0).toFixed(2)} shares">
+        <div class="viz-meter-fill ${fillCls}" style="width:${pct}%;"></div>
+      </div>
+      <div class="muted" style="font-size:10px;margin-top:2px;">Entry $${entry.toFixed(2)} (${Math.round(entryPct)}% mark)</div>
+    </div>`;
+}
+
 function renderJointJournalKpis(data) {
   const u = data?.user || {};
   const a = data?.agent || {};
+  const s = data?.suggested || {};
   const uSign = (u.total_pnl || 0) >= 0 ? "+" : "-";
   const aSign = (a.total_pnl || 0) >= 0 ? "+" : "-";
-  const uExpSign = (u.expectancy_usd || 0) >= 0 ? "+" : "-";
-  const aExpSign = (a.expectancy_usd || 0) >= 0 ? "+" : "-";
-  const uPf = formatPfValue(u);
-  const aPf = formatPfValue(a);
+  const sSign = (s.total_pnl || 0) >= 0 ? "+" : "-";
+  const uWr = u.win_rate_pct !== null && u.win_rate_pct !== undefined ? u.win_rate_pct : u.total_pnl > 0 ? 75 : 30;
+  const aWr = a.win_rate_pct !== null && a.win_rate_pct !== undefined ? a.win_rate_pct : a.total_pnl >= 0 ? 60 : 40;
+  const sWr = s.win_rate_pct !== null && s.win_rate_pct !== undefined ? s.win_rate_pct : s.total_pnl >= 0 ? 65 : 40;
+  const uStatusWord = u.trades_count ? (u.total_pnl >= 0 ? "Profitable Pace" : "Controlled Risk") : "Ready to Log";
+  const aStatusWord = a.total_pnl >= 0 ? "Ahead of Challenge" : "Early Swing Fluctuation";
+  const sStatusWord = s.trades_count ? (s.total_pnl >= 0 ? "Macro Tailwind Working" : "Tracking Pullback") : "Press Suggest Macro Longs";
+
   document.getElementById("journalKpiRow").innerHTML = `
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>My Net P&amp;L &amp; Expectancy (YOU)</span>
+        <span>Diagram 1 · Your Trades</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
       </div>
       <div class="kpi-mid">
         <span class="kpi-num ${(u.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose"}">${uSign}$${Math.abs(u.total_pnl || 0).toFixed(2)}</span>
-        <span class="delta-pill ${(u.total_pnl || 0) >= 0 ? "pos" : "neg"}">${u.total_r >= 0 ? "+" : ""}${u.total_r || 0}R</span>
+        <span class="delta-pill ${(u.total_pnl || 0) >= 0 ? "pos" : "neg"}">${uStatusWord}</span>
       </div>
-      <div class="kpi-sub">Exp: ${uExpSign}$${Math.abs(u.expectancy_usd || 0).toFixed(2)}/tr (${u.expectancy_r >= 0 ? "+" : ""}${u.expectancy_r || 0}R) · Fees $${Number(u.total_fees || 0).toFixed(2)}</div>
+      <div class="viz-meter-track"><div class="viz-meter-fill violet" style="width:${Math.max(12, uWr)}%;"></div></div>
+      <div class="kpi-sub">${u.trades_count || 0} personal trades · Profit Factor ${formatPfValue(u)}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>Test 5K Agent P&amp;L &amp; Expectancy</span>
+        <span>Diagram 2 · $10K Bot</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
       </div>
       <div class="kpi-mid">
         <span class="kpi-num ${(a.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose"}">${aSign}$${Math.abs(a.total_pnl || 0).toFixed(2)}</span>
-        <span class="delta-pill ${(a.total_pnl || 0) >= 0 ? "pos" : "neg"}">${a.total_r >= 0 ? "+" : ""}${a.total_r || 0}R</span>
+        <span class="delta-pill ${(a.total_pnl || 0) >= 0 ? "pos" : "neg"}">${data.unique_companies_agent || 0} Companies</span>
       </div>
-      <div class="kpi-sub">Exp: ${aExpSign}$${Math.abs(a.expectancy_usd || 0).toFixed(2)}/tr · MaxDD -$${Number(a.max_drawdown_usd || 0).toFixed(2)} (${a.max_drawdown_pct || 0}%)</div>
+      <div class="viz-meter-track"><div class="viz-meter-fill ${a.total_pnl >= 0 ? "pos" : "amber"}" style="width:${Math.max(15, aWr)}%;"></div></div>
+      <div class="kpi-sub">${aStatusWord} · Strictly 1 stock per company</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>My Profit Factor &amp; Avg Win / Loss</span>
+        <span>Diagram 3 · Macro Long Agent</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
       </div>
       <div class="kpi-mid">
-        <span class="kpi-num">PF ${uPf}</span>
-        <span class="delta-pill blue">${u.win_rate_pct !== null && u.win_rate_pct !== undefined ? `${u.win_rate_pct}% WR` : `${u.avg_r >= 0 ? "+" : ""}${u.avg_r || 0}R`}</span>
+        <span class="kpi-num ${(s.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose"}">${sSign}$${Math.abs(s.total_pnl || 0).toFixed(2)}</span>
+        <span class="delta-pill blue">${s.trades_count || 0} Long Picks</span>
       </div>
-      <div class="kpi-sub">Avg W $${Number(u.avg_win_usd || 0).toFixed(0)} vs Avg L -$${Number(u.avg_loss_usd || 0).toFixed(0)} · MaxDD -$${Number(u.max_drawdown_usd || 0).toFixed(2)}</div>
+      <div class="viz-meter-track"><div class="viz-meter-fill sky" style="width:${Math.max(15, sWr)}%;"></div></div>
+      <div class="kpi-sub">${sStatusWord}</div>
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>Leader vs Agent Profit Factor</span>
+        <span>Leading Portfolio &amp; Safety</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span>
       </div>
       <div class="kpi-mid">
-        <span class="kpi-num">${data?.leader || "TIED"}</span>
-        <span class="delta-pill pos">PF ${aPf} · ${a.win_rate_pct !== null && a.win_rate_pct !== undefined ? `${a.win_rate_pct}%` : "Live"}</span>
+        <span class="kpi-num" style="font-size:20px;">${data?.leader || "TIED"}</span>
+        <span class="delta-pill pos">${Number(a.max_drawdown_pct || 0) <= 5 ? "Low Risk Drawdown" : `${a.max_drawdown_pct}% Drawdown`}</span>
       </div>
-      <div class="kpi-sub">Best Agent: ${a.best_strategy || "Pending"} · Avg W ${a.avg_win_r >= 0 ? "+" : ""}${a.avg_win_r || 0}R</div>
+      <div class="viz-meter-track"><div class="viz-meter-fill pos" style="width:${Math.max(18, 100 - Math.min(80, Number(a.max_drawdown_pct || 0) * 5))}%;"></div></div>
+      <div class="kpi-sub">Every trade backed by S&amp;P 500 &amp; multi-engine reasoning</div>
     </div>
   `;
 }
 
-function mergeBreakdown(userList, agentList) {
+function mergeBreakdown(listArr) {
   const map = new Map();
-  [...(userList || []), ...(agentList || [])].forEach((row) => {
+  listArr.flat().forEach((row) => {
     const cur = map.get(row.tag) || { tag: row.tag, trades_count: 0, closed_count: 0, wins: 0, losses: 0, total_pnl: 0 };
     cur.trades_count += row.trades_count || 0;
     cur.closed_count += row.closed_count || 0;
@@ -2883,38 +3091,48 @@ function mergeBreakdown(userList, agentList) {
 
 function renderJointJournal(data) {
   if (!data) return;
+  if (data.macro_env) renderMacroPulseBanner("journalMacroBanner", data.macro_env);
   renderJointJournalKpis(data);
   const u = data.user || {};
   const a = data.agent || {};
+  const s = data.suggested || {};
   const isR = state.journalMetric === "r";
 
-  document.getElementById("navJournalBadge").textContent = `${(u.trades_count || 0) + (a.trades_count || 0)} · 2C`;
-  document.getElementById("jUserChartStat").textContent = `${u.trades_count || 0} trades · ${u.wins || 0}W/${u.losses || 0}L · PF ${formatPfValue(u)}`;
-  document.getElementById("jAgentChartStat").textContent = `${a.trades_count || 0} trades · ${a.wins || 0}W/${a.losses || 0}L · PF ${formatPfValue(a)}`;
-  document.getElementById("jUserChartSub").textContent = `Exp ${u.expectancy_r >= 0 ? "+" : ""}${u.expectancy_r || 0}R · MaxDD -$${Number(u.max_drawdown_usd || 0).toFixed(2)} (${u.max_drawdown_pct || 0}%)`;
-  document.getElementById("jAgentChartSub").textContent = `Exp ${a.expectancy_r >= 0 ? "+" : ""}${a.expectancy_r || 0}R · MaxDD -$${Number(a.max_drawdown_usd || 0).toFixed(2)} (${a.max_drawdown_pct || 0}%)`;
+  const totalCount = (u.trades_count || 0) + (a.trades_count || 0) + (s.trades_count || 0);
+  document.getElementById("navJournalBadge").textContent = `${totalCount} · 3D`;
+  document.getElementById("jUserChartStat").textContent = u.trades_count ? `${u.trades_count} trades · ${u.wins || 0} wins` : "No personal trades yet";
+  document.getElementById("jAgentChartStat").textContent = `${a.trades_count || 0} trades · ${data.unique_companies_agent || 0} companies`;
+  document.getElementById("jSuggestChartStat").textContent = `${s.trades_count || 0} long picks · ${data.unique_companies_suggested || 0} companies`;
 
-  const uTotEl = document.getElementById("jUserChartTotal");
-  uTotEl.textContent = isR ? `${u.total_r >= 0 ? "+" : ""}${u.total_r || 0}R` : `${(u.total_pnl || 0) >= 0 ? "+" : "-"}$${Math.abs(u.total_pnl || 0).toFixed(2)}`;
-  uTotEl.className = (u.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose";
+  document.getElementById("jUserChartSub").textContent = u.trades_count ? `Profit Factor ${formatPfValue(u)} · Safe pullback ${u.max_drawdown_pct || 0}%` : "Add your trade below";
+  document.getElementById("jAgentChartSub").textContent = `$10K Challenge · Max pullback ${a.max_drawdown_pct || 0}%`;
+  document.getElementById("jSuggestChartSub").textContent = s.trades_count ? `SPX500 & Economic News Longs · Max pullback ${s.max_drawdown_pct || 0}%` : "Click Suggest Macro Longs above";
 
-  const aTotEl = document.getElementById("jAgentChartTotal");
-  aTotEl.textContent = isR ? `${a.total_r >= 0 ? "+" : ""}${a.total_r || 0}R` : `${(a.total_pnl || 0) >= 0 ? "+" : "-"}$${Math.abs(a.total_pnl || 0).toFixed(2)}`;
-  aTotEl.className = (a.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose";
+  const setChartTot = (elId, cohort) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.textContent = isR ? `${cohort.total_r >= 0 ? "+" : ""}${cohort.total_r || 0}R` : `${(cohort.total_pnl || 0) >= 0 ? "+" : "-"}$${Math.abs(cohort.total_pnl || 0).toFixed(2)}`;
+    el.className = (cohort.total_pnl || 0) >= 0 ? "text-emerald" : "text-rose";
+  };
+  setChartTot("jUserChartTotal", u);
+  setChartTot("jAgentChartTotal", a);
+  setChartTot("jSuggestChartTotal", s);
 
   renderCohortChartSvg("journalUserChart", u, "#8b5cf6", state.journalMetric);
   renderCohortChartSvg("journalAgentChart", a, "#10b981", state.journalMetric);
+  renderCohortChartSvg("journalSuggestedChart", s, "#38bdf8", state.journalMetric);
 
-  // Pro Edge Breakdown (Filtered by current role pill or merged)
+  // Pro Edge Breakdown (Filtered across active cohorts)
   const useU = state.journalRole === "ALL" || state.journalRole === "USER";
   const useA = state.journalRole === "ALL" || state.journalRole === "AGENT";
-  const setups = mergeBreakdown(useU ? u.setup_breakdown : [], useA ? a.setup_breakdown : []);
-  const grades = mergeBreakdown(useU ? u.grade_breakdown : [], useA ? a.grade_breakdown : []);
-  const emotions = mergeBreakdown(useU ? u.emotion_breakdown : [], useA ? a.emotion_breakdown : []);
+  const useS = state.journalRole === "ALL" || state.journalRole === "SUGGESTED";
+  const setups = mergeBreakdown([useU ? u.setup_breakdown || [] : [], useA ? a.setup_breakdown || [] : [], useS ? s.setup_breakdown || [] : []]);
+  const grades = mergeBreakdown([useU ? u.grade_breakdown || [] : [], useA ? a.grade_breakdown || [] : [], useS ? s.grade_breakdown || [] : []]);
+  const emotions = mergeBreakdown([useU ? u.emotion_breakdown || [] : [], useA ? a.emotion_breakdown || [] : [], useS ? s.emotion_breakdown || [] : []]);
   document.getElementById("journalProBreakdown").innerHTML =
-    renderProBreakdownCard("Setup Edge Breakdown", "Net P&L & Win Rate by tagged setup pattern", setups) +
-    renderProBreakdownCard("Execution Grade Quality (A+ to F)", "Do A+/A executions actually print your profits?", grades) +
-    renderProBreakdownCard("Psychology & Discipline Impact", "Spotting FOMO / Revenge leaks vs Calm discipline", emotions);
+    renderProBreakdownCard("What Setups Work Best", "Clear summary of net result by setup pattern", setups) +
+    renderProBreakdownCard("Trade Execution Quality", "Performance grouped by your A+ to F self-grade", grades) +
+    renderProBreakdownCard("Mindset & Discipline Check", "Comparing Calm planned entries against FOMO or Hesitation", emotions);
 
   // Unified Table
   let rows = data.trades || [];
@@ -2924,13 +3142,15 @@ function renderJointJournal(data) {
 
   const tbody = document.getElementById("journalTradesBody");
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="16" class="empty-state">No trades matching current filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">No trades matching current filter.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = rows
     .map((t) => {
-      const isUser = t.trader_role === "USER";
+      const role = (t.trader_role || "AGENT").toUpperCase();
+      const isUser = role === "USER";
+      const isSuggested = role === "SUGGESTED";
       const isOpen = t.status === "OPEN";
       const side = (t.side || "LONG").toUpperCase();
       const livePx = isOpen ? t.current_price : t.exit_price;
@@ -2938,48 +3158,55 @@ function renderJointJournal(data) {
       const riskPs = Math.max(0.01, side === "SHORT" ? Number(t.stop_loss) - Number(t.entry_price) : Number(t.entry_price) - Number(t.stop_loss));
       const rawDelta = livePx ? (side === "SHORT" ? Number(t.entry_price) - livePx : livePx - Number(t.entry_price)) : 0;
       const liveR = livePx ? (rawDelta / riskPs).toFixed(2) : "0.00";
-      const rTxt = isOpen
-        ? `${Number(liveR) >= 0 ? "+" : ""}${liveR}R`
-        : `${t.r_multiple > 0 ? "+" : ""}${t.r_multiple}R (${t.return_pct > 0 ? "+" : ""}${t.return_pct}%)`;
+      const rHuman = isOpen
+        ? `${Number(liveR) >= 0 ? "+" : ""}${liveR}x Risk`
+        : `${t.return_pct > 0 ? "+" : ""}${t.return_pct}% (${t.r_multiple > 0 ? "+" : ""}${t.r_multiple}x Risk)`;
       const stBadge =
         t.status === "CLOSED_TP"
-          ? `<span class="badge badge-pass">CLOSED TP (+3R)</span>`
+          ? `<span class="badge badge-pass">Target Hit (+3x)</span>`
           : t.status === "CLOSED_SL"
-          ? `<span class="badge badge-fail">CLOSED SL (-1R)</span>`
+          ? `<span class="badge badge-fail">Stop Hit (-1x)</span>`
           : t.status === "CLOSED_MANUAL"
-          ? `<span class="badge badge-tbd">CLOSED</span>`
-          : `<span class="badge badge-buy">OPEN (LIVE)</span>`;
-      const setupSub = t.setup_tag ? `<div class="muted" style="font-size:10px;margin-top:2px;">#${escHtml(t.setup_tag)}</div>` : "";
-      const thesisTxt = t.notes || t.strategy_detail || "—";
-      const lessonSub = t.lessons ? `<div style="font-size:10px;color:#93c5fd;margin-top:2px;">Lesson: ${escHtml(t.lessons)}</div>` : "";
+          ? `<span class="badge badge-tbd">Closed Manually</span>`
+          : `<span class="badge badge-buy">Active Trade</span>`;
 
-      const editBtn = `<button class="ctrl-btn j-edit-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;" title="${isUser ? "Edit Trade" : "Annotate Grade / Psychology / Lessons"}">${isUser ? "Edit" : "Review"}</button>`;
+      const cohortBadge = isUser
+        ? `<span class="badge badge-trader-you">YOU</span>`
+        : isSuggested
+        ? `<span class="badge badge-trader-suggested">MACRO LONG</span>`
+        : `<span class="badge badge-trader-agent">$10K BOT</span>`;
+
+      const setupSub = t.setup_tag ? `<div class="muted" style="font-size:10.5px;margin-top:3px;">${escHtml(t.setup_tag)}</div>` : "";
+      const whyTxt = t.why_taken || t.notes || t.strategy_detail || "Multi-strategy 3:1 trade plan";
+      const lessonSub = t.lessons ? `<div style="font-size:10.5px;color:#93c5fd;margin-top:4px;"><strong>Lesson:</strong> ${escHtml(t.lessons)}</div>` : "";
+
+      const editBtn = `<button class="ctrl-btn j-edit-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;" title="${isUser ? "Edit Trade" : "Read Full Story / Annotate"}">${isUser ? "Edit" : "Story / Edit"}</button>`;
       const closeBtn = isOpen
-        ? t.can_sell_now === false && !isUser
-          ? `<button class="ctrl-btn" disabled title="T+1 Settlement unlocks ${t.earliest_exit_date}" style="padding:4px 7px;font-size:10.5px;opacity:0.65;">T+1</button>`
+        ? t.can_sell_now === false && role === "AGENT"
+          ? `<button class="ctrl-btn" disabled title="Next-Day Holding Rule unlocks ${t.earliest_exit_date}" style="padding:4px 7px;font-size:10.5px;opacity:0.65;">Next-Day</button>`
           : `<button class="ctrl-btn j-close-btn" data-jid="${t.id}" style="padding:4px 8px;font-size:11px;">Close</button>`
         : "";
-      const delBtn = isUser
+      const delBtn = isUser || isSuggested
         ? `<button class="ctrl-btn j-del-btn" data-jid="${t.id}" style="padding:4px 7px;font-size:11px;color:#fda4af;" title="Remove">✕</button>`
         : "";
 
       return `
         <tr>
-          <td><span class="badge ${isUser ? "badge-trader-you" : "badge-trader-agent"}">${isUser ? "YOU" : "AGENT"}</span></td>
-          <td><strong class="mono">${escHtml(t.ticker)}</strong></td>
+          <td>${cohortBadge}</td>
+          <td>
+            <strong style="color:#fff;font-size:13px;">${escHtml(t.ticker)}</strong>
+            <div class="muted" style="font-size:10.5px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(t.company_name || t.ticker)}</div>
+          </td>
           <td>${sideBadgeHtml(side)}</td>
           <td><span class="badge ${t5kStrategyBadgeClass(t.strategy_name)}">${escHtml(t.strategy_name)}</span>${setupSub}</td>
           <td>${stBadge}</td>
+          <td>${renderPriceJourneyVisual(t, livePx)}</td>
+          <td class="num ${pnl >= 0 ? "text-emerald" : "text-rose"}">
+            <strong style="font-size:13px;">${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)}</strong>
+            <div style="font-size:10.5px;">${rHuman}</div>
+          </td>
           <td><div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">${gradeBadgeHtml(t.execution_grade)}${psyBadgeHtml(t.emotion_tag)}</div></td>
-          <td class="num mono">$${Number(t.entry_price).toFixed(2)}</td>
-          <td class="num mono"><strong>$${Number(livePx || t.entry_price).toFixed(2)}</strong></td>
-          <td class="num mono text-rose">$${Number(t.stop_loss).toFixed(2)}</td>
-          <td class="num mono text-emerald">$${Number(t.take_profit).toFixed(2)}</td>
-          <td class="num mono">${Number(t.shares).toFixed(2)}</td>
-          <td class="num mono muted">$${Number(t.fees || 0).toFixed(2)}</td>
-          <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)}</strong></td>
-          <td class="num mono ${pnl >= 0 ? "text-emerald" : "text-rose"}">${rTxt}</td>
-          <td class="muted" style="font-size:11px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(thesisTxt)}${t.lessons ? ` | Lesson: ${escHtml(t.lessons)}` : ""}">${escHtml(thesisTxt)}${lessonSub}</td>
+          <td class="why-taken-cell">${escHtml(whyTxt)}${lessonSub}</td>
           <td>
             <div style="display:flex;gap:4px;align-items:center;">
               ${editBtn}
@@ -3025,7 +3252,7 @@ function renderJointJournal(data) {
         const res = await apiFetch(`/api/joint-journal/trades/${id}`, { method: "DELETE" });
         state.journalData = res.journal;
         renderJointJournal(res.journal);
-        showToast("Removed personal trade from Joint Journal.");
+        showToast("Removed trade from Joint Journal.");
       } catch (err) {
         showToast(`Delete failed: ${err.message}`);
       }
@@ -3100,6 +3327,7 @@ function openJointEditModal(trade) {
   document.getElementById("jEditGrade").value = trade.execution_grade || "";
   document.getElementById("jEditEmotion").value = trade.emotion_tag || "";
   document.getElementById("jEditOpenedAt").value = trade.opened_at || "";
+  document.getElementById("jEditWhyTaken").value = trade.why_taken || "";
   document.getElementById("jEditNotes").value = trade.notes || "";
   document.getElementById("jEditLessons").value = trade.lessons || "";
 
@@ -3151,6 +3379,7 @@ document.getElementById("jointEditForm").addEventListener("submit", async (e) =>
     setup_tag: document.getElementById("jEditSetup").value.trim(),
     execution_grade: document.getElementById("jEditGrade").value.trim(),
     emotion_tag: document.getElementById("jEditEmotion").value.trim(),
+    why_taken: document.getElementById("jEditWhyTaken").value.trim(),
     notes: document.getElementById("jEditNotes").value.trim(),
     lessons: document.getElementById("jEditLessons").value.trim(),
   };
@@ -3197,6 +3426,14 @@ async function loadJointJournal(syncFirst = false) {
     });
     state.journalData = data;
     renderJointJournal(data);
+    if ((data?.suggested?.trades_count || 0) === 0 && !syncFirst) {
+      apiFetch("/api/recommendations/long-suggest")
+        .then((res) => {
+          if (res?.macro_env && !data.macro_env) renderMacroPulseBanner("journalMacroBanner", res.macro_env);
+          if ((res?.newly_logged_to_journal || 0) > 0) loadJointJournal(false);
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     showToast(`Joint Journal load failed: ${err.message}`);
   }
@@ -3309,6 +3546,34 @@ document.getElementById("btnJournalSync").addEventListener("click", async () => 
   await loadJointJournal(true);
   btn.disabled = false;
   btn.textContent = "Sync Live Market";
+});
+
+document.getElementById("btnJournalSuggestLong").addEventListener("click", async () => {
+  const btn = document.getElementById("btnJournalSuggestLong");
+  btn.disabled = true;
+  btn.textContent = "Scanning Macro Longs...";
+  try {
+    const res = await apiFetch("/api/joint-journal/suggest-long", { method: "POST" });
+    if (res.journal) {
+      state.journalData = res.journal;
+      renderJointJournal(res.journal);
+    }
+    if (res.warming) {
+      showToast("Suggesting Agent is scanning S&P 500, Economic News & all strategies for Long picks...");
+      for (let i = 0; i < 24; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const poll = await apiFetch("/api/recommendations/long-suggest");
+        if (!poll.warming) break;
+      }
+      await loadJointJournal(false);
+    }
+    showToast("Macro Long Picks updated in Journal Diagram 3!");
+  } catch (err) {
+    showToast(`Macro Long scan note: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Suggest Macro Longs";
+  }
 });
 
 bindPillGroup("journalMetricPills", "jmetric", "journalMetric", () => {
