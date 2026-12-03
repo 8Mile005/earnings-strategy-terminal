@@ -701,6 +701,8 @@ class RecommendationAgent:
             score += 6.0
         if upside > 10.0:
             score += min(10.0, upside * 0.25)
+        elif upside < -25.0:
+            score -= 18.0
         if item.get("action") == "AVOID":
             score -= 22.0
         elif item.get("action") in ("STRONG BUY", "BUY"):

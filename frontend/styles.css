@@ -1331,9 +1331,9 @@ body {
 .journal-form-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--text-muted); }
 .journal-form-grid input, .journal-form-grid select { width: 100%; }
 
-.badge-trader-you { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.42); font-weight: 700; }
-.badge-trader-agent { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.36); font-weight: 700; }
-.badge-trader-suggested { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700; }
+.badge-trader-you { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.42); font-weight: 700; white-space: nowrap; }
+.badge-trader-agent { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.36); font-weight: 700; white-space: nowrap; }
+.badge-trader-suggested { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 700; white-space: nowrap; }
 
 /* Eye-Friendly Visual Meters & Macro SPX500 Pulse Cards */
 .viz-meter-track {
@@ -1377,7 +1377,10 @@ body {
   padding: 8px 10px; border-radius: 6px;
 }
 .why-taken-cell {
-  max-width: 310px; font-size: 11.5px; line-height: 1.45; color: #cbd5e1; white-space: normal;
+  min-width: 240px; max-width: 310px; font-size: 11.5px; line-height: 1.45; color: #cbd5e1; white-space: normal;
+}
+.why-taken-clamp {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 
 /* Pro Trader Journal Extensions */

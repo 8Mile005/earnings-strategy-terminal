@@ -56,12 +56,15 @@ def _extract_news_items(sym: str, max_items: int = 4) -> List[Dict[str, Any]]:
     except Exception:
         return items
 
-    for entry in raw[: max_items * 2]:
+    for entry in raw[: max_items * 3]:
         if not isinstance(entry, dict):
             continue
         content = entry.get("content") if isinstance(entry.get("content"), dict) else entry
         title = (content.get("title") or entry.get("title") or "").strip()
         if not title:
+            continue
+        t_low = title.lower()
+        if any(skip in t_low for skip in ("year-old", "retire", "social security", "lottery", "in cds", "savings account", "credit card")):
             continue
 
         provider = content.get("provider")

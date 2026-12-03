@@ -199,12 +199,28 @@ function switchTab(tab) {
   if (tab === "test5k") {
     const firstLoad = !state.test5kLoadedOnce;
     state.test5kLoadedOnce = true;
-    loadTest5kDashboard(firstLoad);
+    loadTest5kDashboard(false);
+    if (firstLoad) {
+      apiFetch("/api/test5k/sync", { method: "POST" })
+        .then((d) => {
+          state.test5kData = d;
+          if (state.activeTab === "test5k") renderTest5kDashboard(d);
+        })
+        .catch(() => {});
+    }
   }
   if (tab === "journal") {
     const firstLoad = !state.journalLoadedOnce;
     state.journalLoadedOnce = true;
-    loadJointJournal(firstLoad);
+    loadJointJournal(false);
+    if (firstLoad) {
+      apiFetch("/api/joint-journal/sync", { method: "POST" })
+        .then((d) => {
+          state.journalData = d;
+          if (state.activeTab === "journal") renderJointJournal(d);
+        })
+        .catch(() => {});
+    }
   }
 }
 
@@ -2995,8 +3011,8 @@ function renderPriceJourneyVisual(t, livePx) {
   const entryPct = isShort ? ((sl - entry) / span) * 100 : ((entry - sl) / span) * 100;
   const fillCls = px === entry ? "sky" : isShort ? (px < entry ? "pos" : "neg") : (px > entry ? "pos" : "neg");
   return `
-    <div style="min-width:155px;">
-      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#94a3b8;margin-bottom:3px;">
+    <div style="min-width:192px;">
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:#94a3b8;margin-bottom:3px;white-space:nowrap;">
         <span>Stop <strong class="text-rose">$${sl.toFixed(0)}</strong></span>
         <span style="color:#fff;">Now <strong>$${px.toFixed(2)}</strong></span>
         <span>Goal <strong class="text-emerald">$${tp.toFixed(0)}</strong></span>
@@ -3206,7 +3222,7 @@ function renderJointJournal(data) {
             <div style="font-size:10.5px;">${rHuman}</div>
           </td>
           <td><div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">${gradeBadgeHtml(t.execution_grade)}${psyBadgeHtml(t.emotion_tag)}</div></td>
-          <td class="why-taken-cell">${escHtml(whyTxt)}${lessonSub}</td>
+          <td class="why-taken-cell" title="${escHtml(whyTxt)}"><div class="why-taken-clamp">${escHtml(whyTxt)}</div>${lessonSub}</td>
           <td>
             <div style="display:flex;gap:4px;align-items:center;">
               ${editBtn}
