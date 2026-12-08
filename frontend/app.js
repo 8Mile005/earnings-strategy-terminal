@@ -2506,12 +2506,12 @@ function renderTest5kDashboard(payload) {
         </div>
         <div class="t5k-bank-right">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#0f172a;">3:1 BOT</strong>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#f8fafc;">3:1 BOT</strong>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="t5k-bank-digits" style="color:#475569;">${acc.open_count}/${acc.max_positions} ACTIVE</span>
-            <span class="t5k-bank-digits" style="color:#475569;">1 STOCK / CO</span>
+            <span class="t5k-bank-digits" style="color:#cbd5e1;">${acc.open_count}/${acc.max_positions} ACTIVE</span>
+            <span class="t5k-bank-digits" style="color:#cbd5e1;">1 STOCK / CO</span>
           </div>
         </div>
       </div>
@@ -2531,7 +2531,7 @@ function renderTest5kDashboard(payload) {
       </div>
       <div>
         <div class="t5k-big-num">$${Math.round(acc.allocated_capital).toLocaleString()}</div>
-        <div style="font-size:12px;color:#64748b;margin-top:4px;">Capital deployed across strategies (${acc.total_trades} trades)</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Capital deployed across strategies (${acc.total_trades} trades)</div>
       </div>
       <div class="t5k-alloc-bars">
         <div class="t5k-alloc-col">
@@ -2563,14 +2563,14 @@ function renderTest5kDashboard(payload) {
       <div class="t5k-gauge-wrap">
         <div style="position:relative;width:168px;height:148px;display:flex;align-items:center;justify-content:center;">
           <svg viewBox="0 0 150 150" width="160" height="160" style="transform:rotate(135deg);">
-            <circle cx="75" cy="75" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="13" stroke-dasharray="${arcTotal.toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round"/>
+            <circle cx="75" cy="75" r="${r}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="13" stroke-dasharray="${arcTotal.toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round"/>
             <circle cx="75" cy="75" r="${r}" fill="none" stroke="#f97352" stroke-width="13" stroke-dasharray="${seg1Len.toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round"/>
             <circle cx="75" cy="75" r="${r}" fill="none" stroke="#facc15" stroke-width="13" stroke-dasharray="${seg2Len.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-seg1Len).toFixed(1)}" stroke-linecap="round"/>
             <circle cx="75" cy="75" r="${r}" fill="none" stroke="#7c5cff" stroke-width="13" stroke-dasharray="${seg3Len.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-(seg1Len + seg2Len)).toFixed(1)}" stroke-linecap="round"/>
           </svg>
           <div style="position:absolute;text-align:center;margin-top:4px;">
-            <div style="font-size:26px;font-weight:800;color:#0f172a;letter-spacing:-0.03em;">$${Math.round(acc.cash_balance).toLocaleString()}</div>
-            <div style="font-size:11.5px;color:#64748b;font-weight:500;">Available</div>
+            <div style="font-size:26px;font-weight:800;color:#ffffff;letter-spacing:-0.03em;">$${Math.round(acc.cash_balance).toLocaleString()}</div>
+            <div style="font-size:11.5px;color:#94a3b8;font-weight:500;">Available</div>
           </div>
         </div>
         <div class="t5k-gauge-legend">
@@ -2598,7 +2598,7 @@ function renderTest5kDashboard(payload) {
     <div class="t5k-card">
       <div class="t5k-card-head">
         <span class="t5k-card-title">Portfolio Return (Real Market)</span>
-        <span style="font-size:12px;color:#64748b;">Risk 1R: $${acc.open_risk_1r} &rarr; TP 3R: +$${acc.open_target_3r}</span>
+        <span style="font-size:12px;color:#94a3b8;">Risk 1R: $${acc.open_risk_1r} &rarr; TP 3R: +$${acc.open_target_3r}</span>
       </div>
       <div style="display:grid;grid-template-columns:165px 1fr;gap:14px;align-items:end;">
         <div>
@@ -2608,7 +2608,7 @@ function renderTest5kDashboard(payload) {
           </div>
         </div>
         <div>
-          ${t5kBuildSplineSvg(curveVals, "#6c47ff", "rgba(108, 71, 255, 0.08)", "#111827", lastCurveLbl)}
+          ${t5kBuildSplineSvg(curveVals, "#0a84ff", "rgba(10, 132, 255, 0.16)", "#0a84ff", lastCurveLbl)}
         </div>
       </div>
     </div>
@@ -2662,7 +2662,7 @@ function renderTest5kDashboard(payload) {
       <div class="t5k-month-head">
         <div>
           <span class="t5k-card-title">Monthly Growth (%) Diagram — $10K 10-Trade Challenge</span>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;">Visualizes monthly growth across up to 10 slots ($1,000 target slice per company) under the strict 1-stock-per-company rule.</div>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Visualizes monthly growth across up to 10 slots ($1,000 target slice per company) under the strict 1-stock-per-company rule.</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span class="${Number(curMonth.growth_pct || 0) >= 0 ? "t5k-delta-pos" : "t5k-delta-neg"}">${curMonth.label}: ${Number(curMonth.growth_pct || 0) >= 0 ? "+" : ""}${Number(curMonth.growth_pct || 0).toFixed(2)}%</span>
