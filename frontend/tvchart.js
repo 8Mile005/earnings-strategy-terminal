@@ -775,7 +775,16 @@
         tvState.side = s;
         document.getElementById("tvpSideLong").classList.toggle("active", s === "LONG");
         document.getElementById("tvpSideShort").classList.toggle("active", s === "SHORT");
+        const e = parseFloat(document.getElementById("tvpOrdEntry").value) || 0;
+        const sl = parseFloat(document.getElementById("tvpOrdSl").value) || 0;
+        const dist = Math.max(0.05, Math.abs(e - sl) || e * 0.04);
+        if (s === "SHORT" && sl <= e) {
+          document.getElementById("tvpOrdSl").value = (e + dist).toFixed(2);
+        } else if (s === "LONG" && (sl >= e || sl <= 0)) {
+          document.getElementById("tvpOrdSl").value = Math.max(0.01, e - dist).toFixed(2);
+        }
         document.getElementById("btnTvpAuto3to1").click();
+        if (tvState.showPlanLines) drawPlanLinesOnChart();
       };
       document.getElementById("tvpSideLong").addEventListener("click", () => setSide("LONG"));
       document.getElementById("tvpSideShort").addEventListener("click", () => setSide("SHORT"));
@@ -784,13 +793,23 @@
       });
       document.getElementById("btnTvpAuto3to1").addEventListener("click", () => {
         const e = parseFloat(document.getElementById("tvpOrdEntry").value) || 0;
-        const sl = parseFloat(document.getElementById("tvpOrdSl").value) || 0;
-        if (tvState.side === "SHORT" && sl > e) {
+        let sl = parseFloat(document.getElementById("tvpOrdSl").value) || 0;
+        const fallbackDist = Math.max(0.05, e * 0.04);
+        if (tvState.side === "SHORT") {
+          if (sl <= e) {
+            sl = e + Math.max(0.05, Math.abs(e - sl) || fallbackDist);
+            document.getElementById("tvpOrdSl").value = sl.toFixed(2);
+          }
           document.getElementById("tvpOrdTp").value = Math.max(0.01, e - 3 * (sl - e)).toFixed(2);
-        } else if (tvState.side === "LONG" && e > sl && sl > 0) {
+        } else {
+          if (sl >= e || sl <= 0) {
+            sl = Math.max(0.01, e - Math.max(0.05, Math.abs(e - sl) || fallbackDist));
+            document.getElementById("tvpOrdSl").value = sl.toFixed(2);
+          }
           document.getElementById("tvpOrdTp").value = (e + 3 * (e - sl)).toFixed(2);
         }
         updateOrderPreview();
+        if (tvState.showPlanLines) drawPlanLinesOnChart();
       });
       document.getElementById("btnTvpPreviewLines").addEventListener("click", () => {
         tvState.showPlanLines = true;
