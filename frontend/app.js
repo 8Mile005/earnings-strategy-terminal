@@ -41,6 +41,7 @@ const state = {
   researchLoadedOnce: false,
   researchData: null,
 };
+window.state = state;
 
 const PRESETS = {
   base: {
@@ -169,6 +170,7 @@ async function apiFetch(url, opts = {}) {
 // Sidebar & Tab Navigation
 function switchTab(tab) {
   state.activeTab = tab;
+  if (typeof window.updateMacosWindowTitle === "function") window.updateMacosWindowTitle(tab);
   document.querySelectorAll(".side-link[data-tab]").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
   });
@@ -225,6 +227,9 @@ function switchTab(tab) {
   }
   if (tab === "research") {
     loadResearchSummary();
+  }
+  if (tab === "tvchart" && typeof window.initTvChartTerminal === "function") {
+    window.initTvChartTerminal();
   }
 }
 
@@ -415,6 +420,36 @@ function updateDashboardMetrics() {
   document.getElementById("scanStatusText").textContent = s.scanned_at
     ? `Scanned ${s.scanned_at} · ${state.settings.preset_name || "Base"}`
     : "Ready";
+
+  // Populate macOS Dashboard Command Deck in plain-English visuals
+  const ignCount = today1dAll.filter((x) => x.ignition_status === "IGNITION").length;
+  const sigEl = document.getElementById("deckTileSignals");
+  if (sigEl) {
+    sigEl.textContent = `${today1dPass.length} Passed · ${ignCount} Ignition Rockets`;
+  }
+  if (!state._dashMacroFetched) {
+    state._dashMacroFetched = true;
+    apiFetch("/api/macro")
+      .then((m) => {
+        const hl = document.getElementById("dashMacroHeadline");
+        const mMain = document.getElementById("deckTileMacro");
+        const mDesc = document.getElementById("deckTileMacroDesc");
+        const mBadge = document.getElementById("deckMacroBadge");
+        if (hl && m.plain_summary) hl.textContent = m.plain_summary;
+        if (mBadge && m.regime) mBadge.textContent = m.regime;
+        if (mMain && m.spx?.price) mMain.textContent = `S&P 500: ${Number(m.spx.price).toLocaleString()} (${m.spx.change_5d_pct >= 0 ? "+" : ""}${m.spx.change_5d_pct}%)`;
+        if (mDesc && m.preferred_style) mDesc.textContent = `Current market favors: ${m.preferred_style}`;
+      })
+      .catch(() => {});
+    apiFetch("/api/test5k")
+      .then((t) => {
+        const jEl = document.getElementById("deckTileJournal");
+        if (jEl && t?.account) {
+          jEl.textContent = `$${Number(t.account.equity).toLocaleString()} Equity · ${t.account.open_count}/${t.account.max_positions} Open`;
+        }
+      })
+      .catch(() => {});
+  }
 
   // Bento Headline & Sub-Strip (based on active dashWindow, PASS only)
   const activePass = filterByWindow(state.stocks, state.dashWindow).filter((x) => x.strategy_status === "PASS");
@@ -907,6 +942,12 @@ async function openStockDrawer(ticker, earningsDate, timing) {
     document.getElementById("drawerCompany").textContent = `Error: ${err.message}`;
   }
 }
+
+document.getElementById("btnDrawerOpenTvChart")?.addEventListener("click", () => {
+  if (!state.currentDrawerTicker) return;
+  document.getElementById("stockDrawerBackdrop").classList.add("hidden");
+  if (typeof window.openInTvTerminal === "function") window.openInTvTerminal(state.currentDrawerTicker);
+});
 
 document.getElementById("btnDrawerOpenBullish").addEventListener("click", () => {
   if (!state.currentDrawerTicker) return;

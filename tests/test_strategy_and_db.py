@@ -547,6 +547,82 @@ def test_test5k_agent_and_db(tmp_dir: Path):
             os.environ["DATABASE_URL"] = orig_url
 
 
+def test_terminal_chart_module() -> None:
+    from unittest.mock import patch
+    import numpy as np
+    import pandas as pd
+    from backend.main import app as fastapi_app
+    from backend import terminal_chart as tc
+
+    routes = [getattr(r, "path", "") for r in fastapi_app.routes]
+    assert "/api/terminal/chart" in routes
+
+    idx = pd.date_range("2025-01-01", periods=120, freq="D")
+    base = 100.0 + np.linspace(0.0, 25.0, 120) + np.sin(np.arange(120) * 0.3) * 2.0
+    df = pd.DataFrame({
+        "Open": base - 0.5,
+        "High": base + 1.5,
+        "Low": base - 1.5,
+        "Close": base + 0.4,
+        "Volume": np.full(120, 2_500_000.0),
+    }, index=idx)
+
+    st, st_dir = tc._compute_supertrend(df)
+    psar = tc._compute_parabolic_sar(df)
+    assert len(st) == 120 and len(st_dir) == 120
+    assert psar.notna().sum() == 120
+
+    class FakeTicker:
+        def __init__(self, sym):
+            self.sym = sym
+            self.news = [{"title": "NVDA posts record AI revenue", "publisher": "Reuters", "link": "https://example.com/1"}]
+
+        def history(self, period="2y", interval="1d", prepost=False, auto_adjust=True):
+            return df.copy()
+
+        def get_earnings_dates(self, limit=12):
+            ed_idx = pd.to_datetime(["2025-03-01", "2025-05-20"])
+            return pd.DataFrame(
+                {
+                    "Reported EPS": [1.10, None],
+                    "EPS Estimate": [0.95, 1.05],
+                    "Surprise(%)": [15.8, None],
+                },
+                index=ed_idx,
+            )
+
+    fake_enrich = {
+        "company_name": "NVIDIA Corporation",
+        "exchange": "NASDAQ",
+        "price": 125.4,
+        "fin_score": 82,
+        "fin_opinion": "Strong Balance Sheet & Growth",
+        "past_earnings": [{"date": "2025-03-01", "eps_actual": 1.1, "eps_est": 0.95, "surprise_pct": 15.8}],
+        "next_earnings_date": "2025-05-20",
+    }
+
+    with patch.object(tc.yf, "Ticker", FakeTicker), patch.object(tc, "enrich_ticker", return_value=fake_enrich):
+        payload = tc.build_terminal_chart_payload("NVDA", "1d")
+
+    assert payload["symbol"] == "NVDA"
+    assert len(payload["candles"]) == 120
+    assert len(payload["volume"]) == 120
+    assert "ema20" in payload["overlays"] and len(payload["overlays"]["ema20"]) > 50
+    assert "supertrend" in payload["overlays"]
+    assert "psar" in payload["overlays"]
+    assert "ichimoku_tenkan" in payload["overlays"]
+    assert "rsi14" in payload["oscillators"]
+    assert "macd_line" in payload["oscillators"]
+    assert "stoch_k" in payload["oscillators"]
+    assert "adx14" in payload["oscillators"]
+    sugg = payload["suggested_3to1"]
+    assert sugg["stop_loss"] < sugg["entry"] < sugg["take_profit"]
+    assert round((sugg["take_profit"] - sugg["entry"]) / (sugg["entry"] - sugg["stop_loss"]), 1) == 3.0
+    assert payload["financials"]["fin_score"] == 82
+    assert len(payload["news"]) >= 1
+    assert any("Beat" in m.get("text", "") or "E" in m.get("text", "") for m in payload["markers"])
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
@@ -554,6 +630,7 @@ if __name__ == "__main__":
     test_us_trading_calendar()
     test_bullish_patterns_and_leaderboard()
     test_recommendation_agent_3to1()
+    test_terminal_chart_module()
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
         test_test5k_agent_and_db(Path(td))

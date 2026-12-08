@@ -20,6 +20,7 @@ from .agent import main_agent
 from .macro_news import fetch_macro_environment
 from .recommendation_agent import recommendation_agent
 from .research_summary import TWO_YEAR_RESEARCH_BENCHMARKS, build_live_financial_scorecard
+from .terminal_chart import build_terminal_chart_payload
 from .test5k_agent import test5k_agent
 from .database import (
     compute_analytics,
@@ -258,6 +259,17 @@ def api_bullish_analyze(
     timeframe: str = Query(default="1d"),
 ) -> Dict[str, Any]:
     res = bullish_patterns.analyze_bullish_symbol(symbol, lookback_days=lookback_days, timeframe=timeframe)
+    if res.get("error"):
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+
+@app.get("/api/terminal/chart")
+def api_terminal_chart(
+    symbol: str = Query(default="AAPL"),
+    timeframe: str = Query(default="1d"),
+) -> Dict[str, Any]:
+    res = build_terminal_chart_payload(symbol, timeframe=timeframe)
     if res.get("error"):
         raise HTTPException(status_code=404, detail=res["error"])
     return res
