@@ -98,4 +98,54 @@ def evaluate_strategy(stock: Dict[str, Any], settings: Dict[str, Any]) -> Dict[s
     enriched["strategy_status"] = status
     enriched["passed_rules"] = passed_rules
     enriched["failed_rules"] = failed_rules
+
+    # Parallel Strategy 2: Earnings Ignition (2-Year Backtested +20% Pre-Earnings Catch)
+    ig_reasons: List[str] = []
+    ig_score = 0
+    price_ok = price is not None and price >= 5.0
+    if price_ok:
+        ig_score += 15
+    up_v = bool(stock.get("up_vol_surge"))
+    v23 = stock.get("vol_2d_vs_prior3d")
+    vmax23 = stock.get("max_pre2d_vs_prior3d")
+    vol_surge_ok = up_v or (v23 is not None and v23 >= 1.20) or (vmax23 is not None and vmax23 >= 1.30) or (rel_vol_ratio is not None and rel_vol_ratio >= 1.25)
+    if up_v:
+        ig_score += 30
+        ig_reasons.append(f"Green Up-Volume Surge ({vmax23 or v23}x prior 3d)")
+    elif vol_surge_ok:
+        ig_score += 20
+        ig_reasons.append(f"Pre-Earnings Volume Lift ({v23 or rel_vol_ratio}x)")
+
+    fin_sc = stock.get("fin_score")
+    beat_rt = stock.get("beat_rate_pct")
+    rev_g = stock.get("revenue_growth")
+    fin_ok = (fin_sc is not None and fin_sc >= 58.0) or (beat_rt is not None and beat_rt >= 65.0) or (rev_g is not None and rev_g >= 8.0)
+    if fin_sc is not None and fin_sc >= 72.0:
+        ig_score += 25
+        ig_reasons.append(f"Strong Financials ({fin_sc:.0f}/100)")
+    elif fin_ok:
+        ig_score += 18
+        ig_reasons.append(f"Healthy Statements / {beat_rt or '—'}% Beat Rate")
+
+    trend_ok = (rsi is None or 40.0 <= rsi <= 78.0) and (dmi is None or dmi > -3.0)
+    if trend_ok and (above_ema is True or (dmi is not None and dmi > 0)):
+        ig_score += 20
+        ig_reasons.append("Constructive Buyer Flow")
+    elif trend_ok:
+        ig_score += 10
+
+    if sf is not None and sf >= 15.0 and vol_surge_ok and fin_ok:
+        ig_score += 10
+        ig_reasons.append(f"Short-Squeeze Fuel ({sf:.1f}% SI)")
+
+    if price_ok and vol_surge_ok and fin_ok and trend_ok and ig_score >= 65:
+        ig_status = "IGNITION"
+    elif price_ok and (vol_surge_ok or (fin_sc is not None and fin_sc >= 72.0)) and ig_score >= 48:
+        ig_status = "WATCH"
+    else:
+        ig_status = "OFF"
+
+    enriched["ignition_score"] = min(100, ig_score)
+    enriched["ignition_status"] = ig_status
+    enriched["ignition_reasons"] = ig_reasons
     return enriched

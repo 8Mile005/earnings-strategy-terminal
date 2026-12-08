@@ -475,9 +475,9 @@ def enrich_ticker(
                 "exchange", "shortName", "longName", "sector", "industry",
                 "floatShares", "sharesOutstanding", "heldPercentInstitutions",
                 "shortPercentOfFloat", "marketCap", "trailingPE", "forwardPE",
-                "revenueGrowth", "profitMargins", "operatingMargins",
+                "revenueGrowth", "earningsGrowth", "grossMargins", "profitMargins", "operatingMargins",
                 "debtToEquity", "freeCashflow", "totalCash", "totalDebt",
-                "targetMeanPrice",
+                "targetMeanPrice", "recommendationKey",
             )
             info = {k: raw_info.get(k) for k in info_keys if k in raw_info}
 
@@ -581,10 +581,60 @@ def enrich_ticker(
 
     moves_by_date = {m["date"]: m["move_pct"] for m in tech.get("earnings_moves_history", [])}
     past_earnings_enriched = []
+    beats_count = 0
+    beat_samples = 0
+    surprises_list: List[float] = []
     for pe in past_earnings[:8]:
         item = dict(pe)
         item["price_move_pct"] = moves_by_date.get(pe["date"])
         past_earnings_enriched.append(item)
+        if pe.get("reported_eps") is not None and pe.get("eps_estimate") is not None:
+            beat_samples += 1
+            if pe["reported_eps"] > pe["eps_estimate"]:
+                beats_count += 1
+        if pe.get("surprise_pct") is not None:
+            surprises_list.append(float(pe["surprise_pct"]))
+
+    beat_rate_pct = round((beats_count / beat_samples) * 100.0, 1) if beat_samples else None
+    avg_surprise_pct = round(sum(surprises_list) / len(surprises_list), 2) if surprises_list else None
+    rev_g_pct = _safe_float(info.get("revenueGrowth"), 100.0, 2)
+    earn_g_pct = _safe_float(info.get("earningsGrowth"), 100.0, 2)
+    gross_m_pct = _safe_float(info.get("grossMargins"), 100.0, 2)
+    op_m_pct = _safe_float(info.get("operatingMargins"), 100.0, 2)
+    fcf_val = info.get("freeCashflow")
+    cash_val = info.get("totalCash") or 0
+    debt_val = info.get("totalDebt") or 0
+
+    fin_score = 50.0
+    if rev_g_pct is not None:
+        fin_score += 15.0 if rev_g_pct >= 15.0 else (8.0 if rev_g_pct >= 5.0 else (-12.0 if rev_g_pct < 0 else 0.0))
+    if op_m_pct is not None:
+        fin_score += 10.0 if op_m_pct >= 15.0 else (-10.0 if op_m_pct < 0 else 2.0)
+    if fcf_val is not None:
+        fin_score += 10.0 if fcf_val > 0 else -8.0
+    if cash_val and cash_val > debt_val:
+        fin_score += 7.0
+    if beat_rate_pct is not None:
+        fin_score += 10.0 if beat_rate_pct >= 75.0 else (4.0 if beat_rate_pct >= 50.0 else -8.0)
+    fin_score = round(max(0.0, min(100.0, fin_score)), 1)
+
+    if fin_score >= 78.0 and (beat_rate_pct or 0) >= 65.0:
+        beat_outlook = "High Beat Odds"
+    elif fin_score >= 60.0:
+        beat_outlook = "Constructive"
+    else:
+        beat_outlook = "Cautious Risk"
+
+    fin_parts: List[str] = []
+    if rev_g_pct is not None:
+        fin_parts.append(f"Revenue {rev_g_pct:+.1f}% YoY")
+    if op_m_pct is not None:
+        fin_parts.append(f"Op Margin {op_m_pct:.1f}%")
+    if fcf_val is not None:
+        fin_parts.append("Positive Free Cash Flow" if fcf_val > 0 else "Negative Free Cash Flow")
+    if beat_rate_pct is not None:
+        fin_parts.append(f"Beat EPS {beats_count}/{beat_samples} qtrs ({beat_rate_pct:.0f}%)")
+    fin_opinion = f"{beat_outlook}: " + (", ".join(fin_parts) if fin_parts else "Financial statement history incomplete.")
 
     float_shares_raw = info.get("floatShares") or info.get("sharesOutstanding")
     shares_float_m = round(float(float_shares_raw) / 1_000_000.0, 2) if float_shares_raw else None
@@ -623,6 +673,9 @@ def enrich_ticker(
         "rsi": tech["rsi"],
         "rel_vol_ratio": tech["rel_vol_ratio"],
         "rel_vol_label": tech["rel_vol_label"],
+        "vol_2d_vs_prior3d": tech.get("vol_2d_vs_prior3d"),
+        "max_pre2d_vs_prior3d": tech.get("max_pre2d_vs_prior3d"),
+        "up_vol_surge": tech.get("up_vol_surge"),
         "volatility_weekly": tech["volatility_weekly"],
         "ema_200": tech["ema_200"],
         "above_ema_200": tech["above_ema_200"],
@@ -631,13 +684,20 @@ def enrich_ticker(
         "short_float": short_float,
         "perf_others_score": tech["perf_others_score"],
         "perf_others_total": tech["perf_others_total"],
-        # Background financial metrics
+        # Background financial metrics & pre-earnings statement verdict
         "market_cap": market_cap,
         "pe_ratio": _safe_float(info.get("trailingPE"), 1.0, 2),
         "forward_pe": _safe_float(info.get("forwardPE"), 1.0, 2),
-        "revenue_growth": _safe_float(info.get("revenueGrowth"), 100.0, 2),
+        "revenue_growth": rev_g_pct,
+        "earnings_growth": earn_g_pct,
+        "gross_margin": gross_m_pct,
         "profit_margin": _safe_float(info.get("profitMargins"), 100.0, 2),
-        "operating_margin": _safe_float(info.get("operatingMargins"), 100.0, 2),
+        "operating_margin": op_m_pct,
+        "fin_score": fin_score,
+        "beat_rate_pct": beat_rate_pct,
+        "avg_eps_surprise_pct": avg_surprise_pct,
+        "beat_outlook": beat_outlook,
+        "fin_opinion": fin_opinion,
         "debt_to_equity": _safe_float(info.get("debtToEquity"), 1.0, 2),
         "free_cash_flow": info.get("freeCashflow"),
         "total_cash": info.get("totalCash"),

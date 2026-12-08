@@ -100,6 +100,12 @@
           <span class="side-pill" id="navJournalBadge">3 Diagrams</span>
         </button>
 
+        <button class="side-link" data-tab="research">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span>2-Yr Research</span>
+          <span class="side-pill" style="background:rgba(245,158,11,0.2);color:#fcd34d;">NEW</span>
+        </button>
+
         <button class="side-link" data-tab="agent">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
           <span>Main Agent</span>
@@ -402,6 +408,7 @@
               <span class="filter-label">Filter Verdict:</span>
               <div class="pill-switch" id="statusFilterPills">
                 <button class="pill active" data-status="PASS">PASS Only</button>
+                <button class="pill" data-status="IGNITION">Ignition (+20%)</button>
                 <button class="pill" data-status="MATCHING">PASS + WATCH</button>
                 <button class="pill" data-status="ALL">Show All</button>
               </div>
@@ -1415,6 +1422,106 @@
                 </thead>
                 <tbody id="journalTradesBody">
                   <tr><td colspan="10" class="empty-state">Loading Joint Journal...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: 2-YEAR RESEARCH, NEW STRATEGIES & PRE-EARNINGS FINANCIAL SCORECARD -->
+        <section class="tab-panel" id="tab-research">
+          <div class="page-head">
+            <div>
+              <h1>2-Year Historical Study &amp; New Proven Strategies</h1>
+              <p class="muted" id="researchWindowMeta">Empirical analysis across 531 historical earnings events (2024–2026), volume candle behavior, missed +20%..+47% movers, pre-earnings financial statements, and Long Mix-Up backtests.</p>
+            </div>
+            <div class="page-controls">
+              <button class="ctrl-btn" id="btnRefreshResearch">Refresh Financial Scorecard</button>
+              <button class="ctrl-btn-primary" onclick="switchTab('scanner'); document.querySelector('#statusFilterPills [data-status=IGNITION]')?.click();">Open Ignition Scanner ↗</button>
+            </div>
+          </div>
+
+          <div class="journal-pro-grid" id="researchInsightsGrid" style="grid-template-columns:repeat(2,minmax(0,1fr));"></div>
+
+          <div class="card table-section" style="margin-bottom:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>2-Year Strategy Backtest Comparison (Earnings &amp; Mix-Up Long Strategies)</h3>
+                <p class="muted" style="font-size:12px;">Comparing baseline filters against our new Earnings Ignition (Up-Vol + Financial Quality) and Vol-Squeeze / Pullback 3:1 Long Mix-Up systems.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Strategy Name</th>
+                    <th class="num">Samples</th>
+                    <th class="num">Win Rate</th>
+                    <th class="num">Avg Return</th>
+                    <th class="num">+20% / Exp Edge</th>
+                    <th class="num">Profit Factor</th>
+                    <th>Verdict</th>
+                  </tr>
+                </thead>
+                <tbody id="researchBacktestBody">
+                  <tr><td colspan="7" class="empty-state">Loading 2-year backtest benchmarks...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card table-section" style="margin-bottom:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Live Pre-Earnings Financial Statements &amp; Beat Odds (Next 7 Trading Days)</h3>
+                <p class="muted" style="font-size:12px;">Click any company row to inspect full 2Y charts, past EPS surprises, and financial breakdown.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Report Date</th>
+                    <th class="num">Fin Health</th>
+                    <th class="num">Rev YoY</th>
+                    <th class="num">Op Margin</th>
+                    <th class="num">Beat Streak</th>
+                    <th class="num">2d/3d Vol</th>
+                    <th>Ignition</th>
+                    <th>Pre-Earnings Financial Opinion</th>
+                  </tr>
+                </thead>
+                <tbody id="researchUpcomingFinBody">
+                  <tr><td colspan="9" class="empty-state">Loading live upcoming financial statements...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card table-section">
+            <div class="table-head-bar">
+              <div>
+                <h3>Missed +20% to +47% Flyers vs Losers — Why They Rose or Crashed</h3>
+                <p class="muted" style="font-size:12px;">Exact audit of real recent earnings movers showing which filter blocked them, pre-earnings volume behavior, EPS surprise, and root cause.</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th class="num">1D Move</th>
+                    <th class="num">Max 5D</th>
+                    <th class="num">2d/3d Vol</th>
+                    <th class="num">EPS Surprise</th>
+                    <th class="num">Fin Score</th>
+                    <th>Filter That Blocked It</th>
+                    <th>Cause &amp; Effect Explanation</th>
+                  </tr>
+                </thead>
+                <tbody id="researchMissedFlyersBody">
+                  <tr><td colspan="8" class="empty-state">Loading case studies...</td></tr>
                 </tbody>
               </table>
             </div>

@@ -38,7 +38,8 @@ const state = {
   journalData: null,
   journalMetric: "pnl",
   journalRole: "ALL",
-  journalStatus: "ALL",
+  researchLoadedOnce: false,
+  researchData: null,
 };
 
 const PRESETS = {
@@ -221,6 +222,9 @@ function switchTab(tab) {
         })
         .catch(() => {});
     }
+  }
+  if (tab === "research") {
+    loadResearchSummary();
   }
 }
 
@@ -627,6 +631,10 @@ function renderStrategyRows(rows, tbodyEl, emptyMsg) {
       const srcBadge = srcText
         ? `<span class="muted mono" style="font-size:10px;" title="Verified by ${srcText}">✓ ${srcText}</span>`
         : "";
+      const igBadge =
+        s.ignition_status === "IGNITION"
+          ? `<div style="margin-top:3px;"><span class="badge badge-watch" style="font-size:9.5px;background:rgba(245,158,11,0.22);color:#fcd34d;" title="${(s.ignition_reasons || []).join(' · ')}">IGNITION ${s.ignition_score || 0}</span></div>`
+          : "";
 
       return `
         <tr data-ticker="${s.ticker}" data-date="${s.earnings_date || ""}" data-timing="${s.report_timing || "TBD"}">
@@ -646,14 +654,14 @@ function renderStrategyRows(rows, tbodyEl, emptyMsg) {
           <td class="num ${s.dmi > 0 ? "text-emerald" : s.dmi < 0 ? "text-rose" : ""}">${s.dmi != null ? (s.dmi > 0 ? `+${s.dmi}` : s.dmi) : "—"}</td>
           <td class="num">${fmtNum(s.adx, 2)}</td>
           <td class="num">${rsiCellHtml}</td>
-          <td>${relVolBadge}</td>
+          <td>${relVolBadge}${s.vol_2d_vs_prior3d ? `<div class="muted" style="font-size:10px;">2d/3d: ${s.vol_2d_vs_prior3d}x ${s.up_vol_surge ? "▲" : ""}</div>` : ""}</td>
           <td class="num">${s.volatility_weekly != null ? `${s.volatility_weekly.toFixed(2)}%` : "—"}</td>
           <td class="num">${emaArrow} ${fmtPrice(s.ema_200)}${emaDistHtml}</td>
           <td class="num">${s.shares_float != null ? `${s.shares_float.toFixed(1)}M` : "—"}</td>
           <td class="num">${s.inst_ownership != null ? `${s.inst_ownership.toFixed(1)}%` : "—"}</td>
           <td class="num">${s.short_float != null ? `${s.short_float.toFixed(2)}%` : "—"}</td>
           <td>${renderPerfDots(s.perf_others_score, s.perf_others_total || 6)}</td>
-          <td>${statusBadge(s.strategy_status, s.strategy_score, s.strategy_max_score)}</td>
+          <td>${statusBadge(s.strategy_status, s.strategy_score, s.strategy_max_score)}${igBadge}</td>
         </tr>`;
     })
     .join("");
@@ -712,7 +720,8 @@ function renderDashTable() {
 function renderScannerTable() {
   let rows = filterByWindow(state.stocks, state.leadFilter);
   if (state.statusFilter === "PASS") rows = rows.filter((s) => s.strategy_status === "PASS");
-  else if (state.statusFilter === "MATCHING") rows = rows.filter((s) => s.strategy_status === "PASS" || s.strategy_status === "WATCHLIST");
+  else if (state.statusFilter === "IGNITION") rows = rows.filter((s) => s.ignition_status === "IGNITION" || s.ignition_status === "WATCH");
+  else if (state.statusFilter === "MATCHING") rows = rows.filter((s) => s.strategy_status === "PASS" || s.strategy_status === "WATCHLIST" || s.ignition_status === "IGNITION");
   if (state.scannerTiming !== "ALL") rows = rows.filter((s) => s.report_timing === state.scannerTiming);
   rows = sortList(applySearch(rows));
 
@@ -867,11 +876,13 @@ async function openStockDrawer(ticker, earningsDate, timing) {
       ["Debt / Equity", fmtNum(d.debt_to_equity, 1)],
       ["Free Cash Flow", fmtCap(d.free_cash_flow)],
       ["Cash / Debt", `${fmtCap(d.total_cash)} / ${fmtCap(d.total_debt)}`],
+      ["Fin Health & Beat Streak", `${d.fin_score ?? "—"}/100 (${d.beat_rate_pct != null ? `${d.beat_rate_pct}% beat` : "—"})`],
+      ["2-3d Pre-Earn Vol Surge", `${d.vol_2d_vs_prior3d ?? "—"}x ${d.up_vol_surge ? "(Up-Close Surge)" : ""}`],
       ["Analyst Target", `${fmtPrice(d.target_mean_price)} (${d.recommendation || "—"})`],
     ];
-    document.getElementById("drawerFinGrid").innerHTML = finItems
-      .map(([k, v]) => `<div class="metric-cell"><div class="m-label">${k}</div><div class="m-val">${v}</div></div>`)
-      .join("");
+    document.getElementById("drawerFinGrid").innerHTML =
+      finItems.map(([k, v]) => `<div class="metric-cell"><div class="m-label">${k}</div><div class="m-val">${v}</div></div>`).join("") +
+      (d.fin_opinion ? `<div class="why-taken-inline" style="grid-column:1/-1;margin-top:6px;"><strong>Financial Statement Opinion:</strong> ${escHtml(d.fin_opinion)}</div>` : "");
 
     const pe = d.past_earnings || [];
     document.getElementById("drawerPastEarnings").innerHTML = !pe.length
@@ -3633,3 +3644,112 @@ document.getElementById("journalFilterStatus").addEventListener("change", (e) =>
   }
   await runScan(false);
 })();
+
+// =========================================================================
+// 2-YEAR RESEARCH, NEW STRATEGIES & PRE-EARNINGS FINANCIAL SCORECARD TAB
+// =========================================================================
+function renderResearchTab(data) {
+  if (!data) return;
+  const metaEl = document.getElementById("researchWindowMeta");
+  if (metaEl && data.study_window) metaEl.textContent = data.study_window;
+
+  const insGrid = document.getElementById("researchInsightsGrid");
+  if (insGrid) {
+    insGrid.innerHTML = (data.key_findings || [])
+      .map(
+        (f) => `
+        <div class="card journal-pro-card" style="padding:16px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <h4 style="font-size:14px;color:#fff;margin:0;">${escHtml(f.title)}</h4>
+          </div>
+          <p style="font-size:12.5px;line-height:1.55;color:#cbd5e1;margin:0;">${escHtml(f.insight)}</p>
+          <div class="why-taken-inline" style="margin-top:4px;"><strong>Takeaway:</strong> ${escHtml(f.verdict)}</div>
+        </div>`
+      )
+      .join("");
+  }
+
+  const btBody = document.getElementById("researchBacktestBody");
+  if (btBody) {
+    btBody.innerHTML = (data.backtest_table || [])
+      .map((r) => {
+        const stCls =
+          r.status.includes("Best") || r.status.includes("Proven")
+            ? "badge-pass"
+            : r.status === "Rejected"
+            ? "badge-fail"
+            : "badge-tbd";
+        return `
+          <tr>
+            <td><strong style="color:#fff;">${escHtml(r.strategy)}</strong></td>
+            <td class="num">${r.samples}</td>
+            <td class="num"><strong>${escHtml(r.win_rate)}</strong></td>
+            <td class="num">${escHtml(r.avg_return)}</td>
+            <td class="num">${escHtml(r.rocket_20_rate)}</td>
+            <td class="num"><strong>${escHtml(r.profit_factor)}</strong></td>
+            <td><span class="badge ${stCls}">${escHtml(r.status)}</span></td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  const upBody = document.getElementById("researchUpcomingFinBody");
+  if (upBody) {
+    const upRows = data.upcoming_financial_scorecard || [];
+    upBody.innerHTML = !upRows.length
+      ? `<tr><td colspan="9" class="empty-state">Run or wait for the live earnings scan to populate upcoming financial statements.</td></tr>`
+      : upRows
+          .map((u) => {
+            const igCls = u.ignition_status === "IGNITION" ? "badge-pass" : u.ignition_status === "WATCH" ? "badge-watch" : "badge-tbd";
+            const beatCls = (u.beat_rate_pct || 0) >= 75 ? "text-emerald" : (u.beat_rate_pct || 0) < 50 ? "text-rose" : "";
+            return `
+              <tr data-rticker="${escHtml(u.ticker)}" data-rdate="${escHtml(u.earnings_date || '')}" data-rtiming="${escHtml(u.timing || 'TBD')}" style="cursor:pointer;">
+                <td><strong>${escHtml(u.ticker)}</strong><div class="muted" style="font-size:10.5px;">${escHtml(u.company_name || "")}</div></td>
+                <td class="mono" style="font-size:11.5px;">${escHtml(u.earnings_date || "—")} <span class="muted">${escHtml(u.timing || "")}</span></td>
+                <td class="num"><strong>${u.fin_score ?? "—"}</strong>/100</td>
+                <td class="num ${pctClass(u.revenue_growth)}">${fmtPct(u.revenue_growth)}</td>
+                <td class="num">${u.operating_margin != null ? `${u.operating_margin}%` : "—"}</td>
+                <td class="num ${beatCls}"><strong>${u.beat_rate_pct != null ? `${u.beat_rate_pct}%` : "—"}</strong></td>
+                <td class="num">${u.vol_2d_vs_prior3d != null ? `${u.vol_2d_vs_prior3d}x ${u.up_vol_surge ? "▲" : ""}` : "—"}</td>
+                <td><span class="badge ${igCls}">${escHtml(u.ignition_status)}</span></td>
+                <td class="why-taken-cell">${escHtml(u.fin_opinion || u.beat_outlook)}</td>
+              </tr>`;
+          })
+          .join("");
+    upBody.querySelectorAll("tr[data-rticker]").forEach((tr) => {
+      tr.addEventListener("click", () => openStockDrawer(tr.dataset.rticker, tr.dataset.rdate, tr.dataset.rtiming));
+    });
+  }
+
+  const mfBody = document.getElementById("researchMissedFlyersBody");
+  if (mfBody) {
+    mfBody.innerHTML = (data.missed_flyers_case_study || [])
+      .map(
+        (m) => `
+        <tr>
+          <td><strong style="color:#fff;">${escHtml(m.ticker)}</strong></td>
+          <td class="num ${m.move_1d.startsWith("-") ? "text-rose" : "text-emerald"}"><strong>${escHtml(m.move_1d)}</strong></td>
+          <td class="num ${m.max_5d.startsWith("-") ? "text-rose" : "text-emerald"}"><strong>${escHtml(m.max_5d)}</strong></td>
+          <td class="num">${escHtml(m.vol_2d_3d)}</td>
+          <td class="num">${escHtml(m.eps_surp)}</td>
+          <td class="num"><strong>${m.fin_score}/100</strong></td>
+          <td><span class="badge badge-tbd">${escHtml(m.why_missed)}</span></td>
+          <td class="why-taken-cell">${escHtml(m.cause_summary)}</td>
+        </tr>`
+      )
+      .join("");
+  }
+}
+
+async function loadResearchSummary() {
+  try {
+    const res = await apiFetch("/api/research/summary");
+    state.researchData = res;
+    state.researchLoadedOnce = true;
+    renderResearchTab(res);
+  } catch (err) {
+    showToast(`Research summary note: ${err.message}`);
+  }
+}
+
+document.getElementById("btnRefreshResearch")?.addEventListener("click", () => loadResearchSummary());

@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 STRATEGY_NAMES = [
     "Pre-Earnings Strategy",
+    "Earnings Ignition (+20%)",
     "Bullish Ideas Lab",
     "ACF 10-K Valuation",
     "Multi-Strategy Consensus",
@@ -406,22 +407,25 @@ class Test5KAgent:
         candidates: List[Tuple[str, Optional[str], Dict[str, Any]]] = []
         seen: set[str] = set()
 
-        # 1. Live Pre-Earnings PASS tickers from MainMarketAgent
+        # 1. Live Pre-Earnings PASS & Earnings Ignition (+20% Catch) tickers from MainMarketAgent
         try:
             settings = get_settings()
             evaluated = main_agent.get_evaluated_stocks(settings)
             for row in evaluated:
-                if row.get("strategy_status") == "PASS" and (row.get("days_before_earnings") or 99) <= 3:
+                is_pass = row.get("strategy_status") == "PASS"
+                is_ign = row.get("ignition_status") == "IGNITION"
+                if (is_pass or is_ign) and (row.get("days_before_earnings") or 99) <= 3:
                     sym = (row.get("ticker") or "").upper()
                     if sym and sym not in seen:
                         rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
                         if not rec.get("error"):
-                            candidates.append(("Pre-Earnings Strategy", None, rec))
+                            lbl = "Earnings Ignition (+20%)" if (is_ign and not is_pass) else "Pre-Earnings Strategy"
+                            candidates.append((lbl, None, rec))
                             seen.add(sym)
-                if len(candidates) >= 4:
+                if len(candidates) >= 5:
                     break
         except Exception as exc:
-            logger.debug("Test5K Pre-Earnings candidate gather note: %s", exc)
+            logger.debug("Test10K Pre-Earnings candidate gather note: %s", exc)
 
         # 2. Multi-Strategy, Bullish Ideas Lab, and ACF 10-K picks from RecommendationAgent cache (fast fallback if cold)
         basket_recs = (recommendation_agent._cached_scan or {}).get("recommendations")

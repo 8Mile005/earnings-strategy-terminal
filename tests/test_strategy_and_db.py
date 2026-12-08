@@ -53,6 +53,42 @@ def test_indicators_and_strategy():
     evaluated = evaluate_strategy(stock, db.DEFAULT_STRATEGY_SETTINGS)
     assert evaluated["strategy_status"] in ("PASS", "WATCHLIST", "FAIL")
     assert evaluated["strategy_max_score"] > 0
+    assert "ignition_status" in evaluated
+
+
+def test_ignition_volume_and_research_summary():
+    import pandas as pd
+    from backend.indicators import compute_pre_earnings_volume_surge
+    from backend.research_summary import TWO_YEAR_RESEARCH_BENCHMARKS
+
+    df = pd.DataFrame({
+        "Open": [10.0, 10.1, 10.0, 10.0, 10.2, 10.6],
+        "High": [10.2, 10.2, 10.1, 10.2, 10.7, 11.2],
+        "Low": [9.9, 9.9, 9.8, 9.9, 10.1, 10.5],
+        "Close": [10.1, 10.0, 9.95, 10.0, 10.6, 11.1],
+        "Volume": [100000, 100000, 100000, 105000, 170000, 190000],
+    })
+    vs = compute_pre_earnings_volume_surge(df)
+    assert vs["up_vol_surge"] is True
+    assert vs["vol_2d_vs_prior3d"] >= 1.7
+
+    ig_eval = evaluate_strategy({
+        "ticker": "ANF",
+        "price": 140.0,
+        "rsi": 55.0,
+        "adx": 22.0,
+        "dmi": 8.0,
+        "above_ema_200": True,
+        "rel_vol_ratio": 2.0,
+        "vol_2d_vs_prior3d": 1.6,
+        "up_vol_surge": True,
+        "short_float": 20.0,  # Above 15% cap, still qualifies as IGNITION!
+        "fin_score": 78.0,
+        "beat_rate_pct": 75.0,
+        "revenue_growth": 11.2,
+    }, db.DEFAULT_STRATEGY_SETTINGS)
+    assert ig_eval["ignition_status"] == "IGNITION"
+    assert len(TWO_YEAR_RESEARCH_BENCHMARKS["backtest_table"]) >= 6
 
 
 def test_sqlite_history_and_analytics(tmp_path):
@@ -514,6 +550,7 @@ def test_test5k_agent_and_db(tmp_dir: Path):
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
+    test_ignition_volume_and_research_summary()
     test_us_trading_calendar()
     test_bullish_patterns_and_leaderboard()
     test_recommendation_agent_3to1()

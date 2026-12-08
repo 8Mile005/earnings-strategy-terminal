@@ -121,6 +121,28 @@ def compute_relative_volume(df: pd.DataFrame, window: int = 20) -> Optional[floa
     return round(latest_vol / avg_vol, 2)
 
 
+def compute_pre_earnings_volume_surge(df: pd.DataFrame) -> Dict[str, Any]:
+    """Compare recent 2-day volume candles against prior 3-day candles & detect green-day buying surges."""
+    if df is None or len(df) < 6:
+        return {"vol_2d_vs_prior3d": None, "max_pre2d_vs_prior3d": None, "up_vol_surge": False}
+    vol = df["Volume"].astype(float)
+    close = df["Close"].astype(float)
+    v1 = float(vol.iloc[-1])
+    v2 = float(vol.iloc[-2])
+    prior3 = float(vol.iloc[-5:-2].mean())
+    if prior3 <= 0:
+        return {"vol_2d_vs_prior3d": None, "max_pre2d_vs_prior3d": None, "up_vol_surge": False}
+    vol_2d_ratio = round(((v1 + v2) / 2.0) / prior3, 2)
+    max_2d_ratio = round(max(v1, v2) / prior3, 2)
+    up1 = float(close.iloc[-1]) > float(close.iloc[-2]) and v1 >= prior3 * 1.25
+    up2 = float(close.iloc[-2]) > float(close.iloc[-3]) and v2 >= prior3 * 1.25
+    return {
+        "vol_2d_vs_prior3d": vol_2d_ratio,
+        "max_pre2d_vs_prior3d": max_2d_ratio,
+        "up_vol_surge": bool(up1 or up2),
+    }
+
+
 def compute_historical_earnings_volatility(
     df: pd.DataFrame,
     past_earnings_dates: List[str],
@@ -182,6 +204,7 @@ def compute_all_indicators(
     rsi = compute_rsi_wilder(close, 14)
     adx_dmi = compute_adx_dmi_wilder(df, 14)
     rel_vol = compute_relative_volume(df, 20)
+    vol_2_3 = compute_pre_earnings_volume_surge(df)
     rel_vol_label = (
         ("GOOD" if rel_vol >= rel_vol_threshold else "BAD")
         if rel_vol is not None
@@ -249,6 +272,9 @@ def compute_all_indicators(
         "rsi": rsi,
         "rel_vol_ratio": rel_vol,
         "rel_vol_label": rel_vol_label,
+        "vol_2d_vs_prior3d": vol_2_3["vol_2d_vs_prior3d"],
+        "max_pre2d_vs_prior3d": vol_2_3["max_pre2d_vs_prior3d"],
+        "up_vol_surge": vol_2_3["up_vol_surge"],
         "volatility_weekly": vol_weekly,
         "ema_200": ema_200,
         "above_ema_200": above_ema_200,

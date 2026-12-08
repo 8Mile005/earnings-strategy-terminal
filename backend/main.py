@@ -19,6 +19,7 @@ from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
 from .macro_news import fetch_macro_environment
 from .recommendation_agent import recommendation_agent
+from .research_summary import TWO_YEAR_RESEARCH_BENCHMARKS, build_live_financial_scorecard
 from .test5k_agent import test5k_agent
 from .database import (
     compute_analytics,
@@ -620,6 +621,16 @@ def api_update_journal(record_id: int, req: JournalUpdateRequest) -> Dict[str, A
 @app.get("/api/analytics")
 def api_get_analytics() -> Dict[str, Any]:
     return compute_analytics()
+
+
+@app.get("/api/research/summary")
+def api_get_research_summary() -> Dict[str, Any]:
+    settings = get_settings()
+    evaluated = main_agent.get_evaluated_stocks(settings) if main_agent.raw_stocks else []
+    return {
+        **TWO_YEAR_RESEARCH_BENCHMARKS,
+        "upcoming_financial_scorecard": build_live_financial_scorecard(evaluated),
+    }
 
 
 @app.get("/api/export/csv")
