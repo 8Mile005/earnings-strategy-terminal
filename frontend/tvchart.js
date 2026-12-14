@@ -1028,10 +1028,12 @@
     const stage = document.getElementById("tvpStageArea");
     if (stage) stage.style.background = cfg.bgColor;
 
+    const wrapEl = document.getElementById("tvpMainWrap");
+    const chartH = Math.max(280, wrapEl?.clientHeight || 430);
     const mainChart = LWC.createChart(container, {
       width: container.clientWidth,
-      height: 430,
-      layout: { background: { color: cfg.bgColor }, textColor: cfg.textColor },
+      height: chartH,
+      layout: { attributionLogo: false, background: { color: cfg.bgColor }, textColor: cfg.textColor },
       grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
       crosshair: { mode: cfg.crosshairMode === 1 ? LWC.CrosshairMode.Magnet : LWC.CrosshairMode.Normal },
       rightPriceScale: {
@@ -1280,7 +1282,7 @@
         const ch = LWC.createChart(paneBox, {
           width: paneBox.clientWidth || container.clientWidth,
           height: 128,
-          layout: { background: { color: cfg.bgColor }, textColor: cfg.textColor },
+          layout: { attributionLogo: false, background: { color: cfg.bgColor }, textColor: cfg.textColor },
           grid: { vertLines: { color: gridCol }, horzLines: { color: gridCol } },
           rightPriceScale: { borderColor: "rgba(255,255,255,0.08)" },
           timeScale: { visible: false },
@@ -1718,12 +1720,55 @@
           if (typeof showToast === "function") showToast("Snapshot ready inside browser.");
         }
       });
-      document.getElementById("btnTvpFullscreen").addEventListener("click", (e) => {
-        const stage = document.getElementById("tvpStageArea");
-        if (!stage) return;
-        const on = stage.classList.toggle("fullscreen-mode");
-        e.currentTarget.classList.toggle("active", on);
-        setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+      const applyTerminalResize = (refit = false) => {
+        const c = document.getElementById("tvpMainChart");
+        const wEl = document.getElementById("tvpMainWrap");
+        if (tvState.mainChart && c && c.clientWidth > 0) {
+          const newH = Math.max(280, wEl?.clientHeight || 430);
+          tvState.mainChart.applyOptions({ width: c.clientWidth, height: newH });
+          tvState.oscCharts.forEach((oc, idx) => {
+            const box = document.getElementById("tvpOscContainer")?.children?.[idx];
+            if (box) oc.applyOptions({ width: box.clientWidth || c.clientWidth });
+          });
+          if (refit) tvState.mainChart.timeScale().fitContent();
+          setTimeout(redrawCanvas, 30);
+        }
+      };
+
+      const setFullscreenState = (on) => {
+        const shell = document.getElementById("tvpShell");
+        const btn = document.getElementById("btnTvpFullscreen");
+        if (!shell) return;
+        shell.classList.toggle("fullscreen-mode", on);
+        if (btn) {
+          btn.classList.toggle("active", on);
+          btn.innerHTML = on ? "✕ Exit Full" : "⛶ Big Chart";
+        }
+        setTimeout(() => applyTerminalResize(true), 60);
+      };
+
+      document.getElementById("btnTvpToggleDock")?.addEventListener("click", (e) => {
+        const shell = document.getElementById("tvpShell");
+        if (!shell) return;
+        const hiddenDock = shell.classList.toggle("hide-dock");
+        e.currentTarget.classList.toggle("active", !hiddenDock);
+        setTimeout(() => applyTerminalResize(true), 60);
+      });
+
+      document.getElementById("btnTvpFullscreen").addEventListener("click", () => {
+        const shell = document.getElementById("tvpShell");
+        if (!shell) return;
+        setFullscreenState(!shell.classList.contains("fullscreen-mode"));
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          const anyModalOpen = Array.from(document.querySelectorAll(".modal-backdrop")).some((m) => !m.classList.contains("hidden"));
+          const shell = document.getElementById("tvpShell");
+          if (!anyModalOpen && shell?.classList.contains("fullscreen-mode")) {
+            setFullscreenState(false);
+          }
+        }
       });
 
       document.getElementById("btnTvpToggleEarnings").addEventListener("click", (e) => {
@@ -1968,17 +2013,7 @@
         }
       });
 
-      window.addEventListener("resize", () => {
-        const c = document.getElementById("tvpMainChart");
-        if (tvState.mainChart && c && c.clientWidth > 0) {
-          tvState.mainChart.applyOptions({ width: c.clientWidth });
-          tvState.oscCharts.forEach((oc, idx) => {
-            const box = document.getElementById("tvpOscContainer")?.children?.[idx];
-            if (box) oc.applyOptions({ width: box.clientWidth || c.clientWidth });
-          });
-          redrawCanvas();
-        }
-      });
+      window.addEventListener("resize", () => applyTerminalResize(false));
     }
     loadTvTerminalSymbol(tvState.symbol, tvState.timeframe);
   };
