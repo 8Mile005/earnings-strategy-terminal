@@ -21,14 +21,19 @@ from .market_data import NY_TZ, enrich_ticker
 
 _TF_CONFIG: Dict[str, Tuple[str, str, bool]] = {
     "1m": ("5d", "1m", True),
+    "3m": ("5d", "1m", True),    # Resampled from 1m into 3m bars
     "5m": ("1mo", "5m", True),
     "15m": ("1mo", "15m", True),
+    "30m": ("1mo", "30m", True),
     "1h": ("3mo", "1h", True),
+    "2h": ("6mo", "1h", True),   # Resampled from 1h into 2h bars
     "4h": ("6mo", "1h", True),   # Resampled from 1h into 4h bars
     "1d": ("2y", "1d", False),
     "1w": ("5y", "1wk", False),
     "1mo": ("10y", "1mo", False),
 }
+
+_RESAMPLE_RULE: Dict[str, str] = {"3m": "3min", "2h": "2h", "4h": "4h"}
 
 
 def _clean_num(val: Any, decimals: int = 2) -> Optional[float]:
@@ -151,8 +156,8 @@ def build_terminal_chart_payload(symbol: str, timeframe: str = "1d") -> Dict[str
         df["Volume"] = 0
     df["Volume"] = df["Volume"].fillna(0)
 
-    if tf_key == "4h":
-        df = df.resample("4h").agg({
+    if tf_key in _RESAMPLE_RULE:
+        df = df.resample(_RESAMPLE_RULE[tf_key]).agg({
             "Open": "first",
             "High": "max",
             "Low": "min",

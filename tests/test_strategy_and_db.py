@@ -621,6 +621,7 @@ def test_terminal_chart_module() -> None:
     assert payload["financials"]["fin_score"] == 82
     assert len(payload["news"]) >= 1
     assert any("Beat" in m.get("text", "") or "E" in m.get("text", "") for m in payload["markers"])
+    assert "3m" in tc._TF_CONFIG and "30m" in tc._TF_CONFIG and "2h" in tc._TF_CONFIG
 
 
 if __name__ == "__main__":

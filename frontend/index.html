@@ -433,11 +433,11 @@
         <!-- TAB: CHART TERMINAL PRO (Free Unlimited TradingView Workstation) -->
         <section class="tab-panel" id="tab-tvchart">
           <div class="tvp-shell" id="tvpShell">
-            <!-- Top Bar: Symbol Search + Timeframes + Style + Unlimited Indicators + Order Quick Toggle -->
+            <!-- Top Bar: Symbol Search + Timeframes + Style + Indicators + Compare + Chart Gear -->
             <div class="tvp-topbar">
               <div class="tvp-sym-group">
-                <input id="tvpSymInput" class="ctrl-input mono" value="AAPL" placeholder="Symbol (NVDA, SPY, AAPL)" style="width:135px;text-transform:uppercase;font-weight:700;" />
-                <button class="ctrl-btn-primary" id="btnTvpLoad">Load Chart</button>
+                <input id="tvpSymInput" class="ctrl-input mono" value="AAPL" placeholder="Symbol (NVDA, SPY, AAPL)" style="width:128px;text-transform:uppercase;font-weight:700;" />
+                <button class="ctrl-btn-primary" id="btnTvpLoad">Load</button>
                 <div class="tvp-price-pill">
                   <strong id="tvpHeadTicker" style="font-size:14px;color:#fff;">AAPL</strong>
                   <span id="tvpHeadPrice" class="mono" style="font-size:14px;font-weight:700;">—</span>
@@ -449,62 +449,76 @@
               <div class="tvp-controls-row">
                 <div class="pill-group" id="tvpTimeframePills">
                   <button class="pill" data-tvptf="1m">1m</button>
+                  <button class="pill" data-tvptf="3m">3m</button>
                   <button class="pill" data-tvptf="5m">5m</button>
                   <button class="pill" data-tvptf="15m">15m</button>
+                  <button class="pill" data-tvptf="30m">30m</button>
                   <button class="pill" data-tvptf="1h">1h</button>
+                  <button class="pill" data-tvptf="2h">2h</button>
                   <button class="pill" data-tvptf="4h">4h</button>
                   <button class="pill active" data-tvptf="1d">1D</button>
                   <button class="pill" data-tvptf="1w">1W</button>
                   <button class="pill" data-tvptf="1mo">1M</button>
                 </div>
 
-                <select id="tvpStyleSelect" class="ctrl-select" title="Chart Type">
+                <select id="tvpStyleSelect" class="ctrl-select" title="Chart Candle / Price Style">
                   <option value="candles" selected>Candles</option>
+                  <option value="heikin">Heikin Ashi</option>
                   <option value="hollow">Hollow Candles</option>
                   <option value="bars">OHLC Bars</option>
                   <option value="line">Line</option>
                   <option value="area">Area</option>
                 </select>
 
-                <button class="ctrl-btn" id="btnTvpIndicators">Indicators (∞ Free)</button>
-                <button class="ctrl-btn active" id="btnTvpToggleEarnings" title="Show/Hide Earnings Beat/Miss Markers">E Markers</button>
-                <button class="ctrl-btn" id="btnTvpPlotPlan" title="Plot 3:1 Entry / Stop / Target">3:1 Lines</button>
+                <button class="ctrl-btn" id="btnTvpIndicators">ƒ Indicators <span class="badge badge-pass" id="tvpIndBadge" style="margin-left:3px;">4</span></button>
+                <button class="ctrl-btn" id="btnTvpCompare" title="Overlay Comparison Symbol">+ Compare</button>
+                <button class="ctrl-btn active" id="btnTvpToggleEarnings" title="Show/Hide Earnings Beat/Miss Markers">E</button>
+                <button class="ctrl-btn" id="btnTvpPlotPlan" title="Plot 3:1 Entry / Stop / Target Lines">3:1</button>
+                <button class="ctrl-btn" id="btnTvpChartSettings" title="Chart Colors, Scales &amp; Crosshair Settings">⚙ Chart</button>
+                <button class="ctrl-btn" id="btnTvpSnapshot" title="Download Chart PNG Snapshot">📷</button>
+                <button class="ctrl-btn" id="btnTvpFullscreen" title="Toggle Fullscreen Chart">⛶</button>
               </div>
 
-              <!-- Unlimited Indicators Menu Popover -->
-              <div class="tvp-ind-popover hidden" id="tvpIndMenu">
+              <!-- Compare Ticker Popover -->
+              <div class="tvp-compare-popover hidden" id="tvpComparePopover">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:12.5px;color:#fff;">Compare / Overlay Symbol</strong>
+                  <button class="icon-btn-subtle" id="btnCloseCompare">✕</button>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="tvpCompareInput" class="ctrl-input mono" placeholder="e.g. SPY, QQQ, NVDA" style="flex:1;text-transform:uppercase;" />
+                  <input id="tvpCompareColor" type="color" value="#ffd60a" class="tvp-color-inp" title="Comparison Line Color" />
+                  <button class="ctrl-btn-primary" id="btnTvpAddCompare">Add</button>
+                </div>
+                <div class="muted" style="font-size:10.5px;margin-top:6px;">Tip: Auto-switches right scale to Percentage (%) comparison when active.</div>
+                <div id="tvpCompareList" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>
+              </div>
+
+              <!-- Unlimited Searchable Indicators Studio Popover -->
+              <div class="tvp-ind-popover hidden" id="tvpIndMenu">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;">
                   <div>
-                    <strong style="font-size:13.5px;color:#fff;">Free Unlimited Indicators &amp; Oscillators</strong>
-                    <div class="muted" style="font-size:11px;">Enable as many overlays and sub-panes simultaneously as you want (no paywall).</div>
+                    <strong style="font-size:13.5px;color:#fff;">TradingView Indicators &amp; Scripts (Free Unlimited)</strong>
+                    <div class="muted" style="font-size:11px;">Click to add multiple instances (e.g. EMA 9 + 21 + 50), customize any period or color via ⚙.</div>
                   </div>
-                  <button class="icon-btn-subtle" id="btnCloseTvpInd">✕</button>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <button class="ctrl-btn" id="btnTvpResetInds" style="font-size:11px;padding:4px 9px;">Defaults</button>
+                    <button class="icon-btn-subtle" id="btnCloseTvpInd">✕</button>
+                  </div>
                 </div>
 
-                <div style="font-size:11px;font-weight:700;color:#64d2ff;text-transform:uppercase;margin-top:6px;">Price Overlays</div>
-                <div class="tvp-ind-grid" id="tvpOverlayChecks">
-                  <label class="tvp-ind-chk"><input type="checkbox" value="ema9" /> EMA 9</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="ema20" checked /> EMA 20</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="ema50" /> EMA 50</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="ema200" checked /> EMA 200</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="sma50" /> SMA 50</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="bb" /> Bollinger (20,2)</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="vwap" /> VWAP</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="supertrend" /> SuperTrend (10,3)</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="psar" /> Parabolic SAR</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="ichimoku" /> Ichimoku Cloud</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="volume" checked /> Real Volume + MA20</label>
+                <input id="tvpIndSearch" class="ctrl-input" placeholder="Search indicators (EMA, SMA, Bollinger, RSI, MACD, VWAP, SuperTrend, CCI, MFI...)" style="width:100%;margin-bottom:10px;" />
+
+                <div class="tvp-ind-active-wrap" id="tvpActiveIndWrap">
+                  <div style="font-size:10.5px;font-weight:700;color:#64d2ff;text-transform:uppercase;margin-bottom:5px;">Active on Chart (Edit Numbers &amp; Colors)</div>
+                  <div id="tvpActiveIndList" class="tvp-active-ind-list"></div>
                 </div>
 
-                <div style="font-size:11px;font-weight:700;color:#64d2ff;text-transform:uppercase;margin-top:12px;">Lower Indicator Panes (Stackable)</div>
-                <div class="tvp-ind-grid" id="tvpOscChecks">
-                  <label class="tvp-ind-chk"><input type="checkbox" value="rsi" checked /> RSI (14)</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="macd" /> MACD (12,26,9)</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="stoch" /> Stochastic (14,3)</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="adx" /> ADX / DI+ / DI-</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="atr" /> ATR (14) Vol</label>
-                  <label class="tvp-ind-chk"><input type="checkbox" value="obv" /> OBV Money Flow</label>
-                </div>
+                <div style="font-size:10.5px;font-weight:700;color:#64d2ff;text-transform:uppercase;margin-top:10px;">Price Overlays (+ Add Instance)</div>
+                <div class="tvp-ind-grid" id="tvpCatalogOverlays"></div>
+
+                <div style="font-size:10.5px;font-weight:700;color:#64d2ff;text-transform:uppercase;margin-top:10px;">Lower Oscillator Panes (+ Stack Unlimited)</div>
+                <div class="tvp-ind-grid" id="tvpCatalogOscs"></div>
               </div>
             </div>
 
@@ -512,29 +526,88 @@
             <div class="tvp-body">
               <!-- Left Vertical Drawing Toolbar -->
               <div class="tvp-tools" id="tvpDrawingTools">
-                <button class="tvp-tool-btn active" data-tool="cursor" title="Cursor / Crosshair">✚</button>
+                <button class="tvp-tool-btn active" data-tool="cursor" title="Crosshair / Select">✚</button>
                 <button class="tvp-tool-btn" data-tool="trendline" title="Trendline (Click 2 points)">╱</button>
+                <button class="tvp-tool-btn" data-tool="ray" title="Extended Trend Ray">⟋</button>
                 <button class="tvp-tool-btn" data-tool="hline" title="Horizontal Support / Resistance Line">—</button>
-                <button class="tvp-tool-btn" data-tool="fib" title="Fibonacci Retracement (Low to High)">Fib</button>
-                <button class="tvp-tool-btn" data-tool="longbox" title="Long 3:1 Risk/Reward Box">3:1</button>
+                <button class="tvp-tool-btn" data-tool="vline" title="Vertical Time Line">│</button>
+                <button class="tvp-tool-btn" data-tool="rect" title="Supply / Demand Zone Box">▭</button>
+                <button class="tvp-tool-btn" data-tool="fib" title="Fibonacci Retracement">Fib</button>
+                <button class="tvp-tool-btn" data-tool="longbox" title="Long / Short 3:1 Risk/Reward Box">3:1</button>
+                <button class="tvp-tool-btn" data-tool="text" title="Text Annotation">T</button>
                 <button class="tvp-tool-btn" data-tool="ruler" title="Price &amp; % Measure Ruler">📏</button>
-                <div style="width:24px;height:1px;background:var(--border);margin:4px 0;"></div>
+                <div style="width:24px;height:1px;background:var(--border);margin:2px 0;"></div>
+                <button class="tvp-tool-btn" id="btnTvpMagnet" title="Magnet Mode (Snap to Candle OHLC)">🧲</button>
+                <button class="tvp-tool-btn active" id="btnTvpToggleDraws" title="Show/Hide All Drawings">👁</button>
                 <button class="tvp-tool-btn" id="btnTvpUndoDraw" title="Undo Last Drawing">↩</button>
                 <button class="tvp-tool-btn" id="btnTvpClearDraw" title="Clear All Drawings" style="color:#fda4af;">🗑</button>
               </div>
 
               <!-- Center Chart & Synchronized Oscillator Stack -->
-              <div class="tvp-stage">
+              <div class="tvp-stage" id="tvpStageArea">
                 <div class="tvp-main-wrap" id="tvpMainWrap">
+                  <!-- Interactive TradingView Legend & Object Tree -->
                   <div class="tvp-legend" id="tvpOhlcvLegend">
-                    <div><strong id="tvpLegTitle" style="color:#fff;">AAPL · 1D</strong> <span id="tvpLegOhlc" class="mono muted">Loading candles...</span></div>
-                    <div id="tvpLegInds" style="font-size:10.5px;color:#93c5fd;">EMA 20 · EMA 200 · Real Volume · RSI(14)</div>
+                    <div class="tvp-leg-head">
+                      <strong id="tvpLegTitle" style="color:#fff;">AAPL · 1D</strong>
+                      <span id="tvpLegOhlc" class="mono muted">Loading candles...</span>
+                    </div>
+                    <div class="tvp-leg-rows" id="tvpOverlayLegendList"></div>
+                    <div class="tvp-compare-legend" id="tvpCompareChips"></div>
                   </div>
+
+                  <!-- Floating Drawing Properties Toolbar (Color, Width, Style, Delete Selected) -->
+                  <div class="tvp-draw-props hidden" id="tvpDrawPropsBar">
+                    <span class="muted" style="font-size:10.5px;font-weight:600;" id="tvpDrawPropLabel">Style</span>
+                    <input type="color" id="tvpDrawColor" value="#3b9eff" class="tvp-color-inp" title="Drawing Color" />
+                    <div class="tvp-mini-swatches" id="tvpDrawSwatches"></div>
+                    <select id="tvpDrawWidth" class="ctrl-select" style="padding:2px 6px;font-size:11px;height:24px;">
+                      <option value="1">1px</option>
+                      <option value="2" selected>2px</option>
+                      <option value="3">3px</option>
+                      <option value="4">4px</option>
+                    </select>
+                    <select id="tvpDrawLineStyle" class="ctrl-select" style="padding:2px 6px;font-size:11px;height:24px;">
+                      <option value="solid" selected>Solid</option>
+                      <option value="dashed">Dashed</option>
+                      <option value="dotted">Dotted</option>
+                    </select>
+                    <button class="icon-btn-subtle hidden" id="btnTvpDelSelected" title="Delete Selected Drawing" style="color:#fda4af;font-size:11px;padding:2px 6px;">Delete</button>
+                  </div>
+
+                  <!-- Inline Chart Text Note Box -->
+                  <div class="tvp-inline-text-box hidden" id="tvpTextBoxOverlay">
+                    <input id="tvpTextNoteInput" class="ctrl-input" placeholder="Type chart note & press Enter..." style="width:210px;" />
+                    <button class="ctrl-btn-primary" id="btnTvpConfirmText" style="padding:4px 9px;font-size:11px;">Add</button>
+                    <button class="icon-btn-subtle" id="btnTvpCancelText" style="padding:3px 6px;">✕</button>
+                  </div>
+
                   <div class="tvp-draw-status hidden" id="tvpDrawStatus"></div>
                   <div id="tvpMainChart"></div>
                   <canvas id="tvpDrawCanvas"></canvas>
                 </div>
+
+                <!-- Stackable Lower Oscillator Panes -->
                 <div class="tvp-osc-container" id="tvpOscContainer"></div>
+
+                <!-- TradingView Bottom Date Range & Right-Scale Strip -->
+                <div class="tvp-bottom-bar">
+                  <div class="tvp-range-group" id="tvpRangePills">
+                    <button class="tvp-range-btn" data-tvprange="5D">5D</button>
+                    <button class="tvp-range-btn" data-tvprange="1M">1M</button>
+                    <button class="tvp-range-btn" data-tvprange="3M">3M</button>
+                    <button class="tvp-range-btn" data-tvprange="6M">6M</button>
+                    <button class="tvp-range-btn" data-tvprange="YTD">YTD</button>
+                    <button class="tvp-range-btn" data-tvprange="1Y">1Y</button>
+                    <button class="tvp-range-btn active" data-tvprange="ALL">All</button>
+                  </div>
+                  <div class="tvp-scale-group">
+                    <span class="mono muted" id="tvpClockReadout" style="font-size:10.5px;">NY EST</span>
+                    <button class="tvp-scale-btn" id="btnTvpScalePct" title="Percentage Scale">%</button>
+                    <button class="tvp-scale-btn" id="btnTvpScaleLog" title="Logarithmic Price Scale">log</button>
+                    <button class="tvp-scale-btn active" id="btnTvpScaleAuto" title="Auto Fit Price &amp; Time Scale">auto</button>
+                  </div>
+                </div>
               </div>
 
               <!-- Right Inspector Dock (Trade, News & E, Watchlist, Fin Stats) -->
@@ -2022,8 +2095,53 @@
     </div>
   </div>
 
+  <!-- TradingView Indicator Settings Modal (Inputs | Style) -->
+  <div class="modal-backdrop hidden" id="tvpIndSettingsModal">
+    <div class="modal tvp-settings-modal">
+      <div class="modal-header">
+        <h2 id="tvpIndModalTitle">Indicator Settings</h2>
+        <button class="icon-btn-subtle" id="btnCloseTvpIndModal">✕</button>
+      </div>
+      <div class="tvp-modal-tabs" id="tvpIndModalTabs">
+        <button type="button" class="tvp-modal-tab active" data-indtab="inputs">Inputs</button>
+        <button type="button" class="tvp-modal-tab" data-indtab="style">Style &amp; Colors</button>
+      </div>
+      <div class="modal-body" id="tvpIndModalBody"></div>
+      <div class="modal-footer" style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+        <button type="button" class="ctrl-btn" id="btnResetTvpIndOne">Reset Defaults</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="ctrl-btn" id="btnCancelTvpIndModal">Cancel</button>
+          <button type="button" class="ctrl-btn-primary" id="btnSaveTvpIndModal">Apply Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TradingView Chart Appearance & Scales Modal -->
+  <div class="modal-backdrop hidden" id="tvpChartSettingsModal">
+    <div class="modal tvp-settings-modal">
+      <div class="modal-header">
+        <h2>Chart Settings — Symbol, Canvas &amp; Scales</h2>
+        <button class="icon-btn-subtle" id="btnCloseTvpChartModal">✕</button>
+      </div>
+      <div class="tvp-modal-tabs" id="tvpChartModalTabs">
+        <button type="button" class="tvp-modal-tab active" data-cmtab="symbol">Symbol &amp; Candles</button>
+        <button type="button" class="tvp-modal-tab" data-cmtab="canvas">Canvas &amp; Scales</button>
+      </div>
+      <div class="modal-body" id="tvpChartModalBody"></div>
+      <div class="modal-footer" style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+        <button type="button" class="ctrl-btn" id="btnResetTvpChartSettings">Reset Defaults</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="ctrl-btn" id="btnCancelTvpChartModal">Close</button>
+          <button type="button" class="ctrl-btn-primary" id="btnSaveTvpChartModal">Ok</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toastContainer"></div>
   <script src="/static/app.js"></script>
+  <script src="/static/tv_indicators.js"></script>
   <script src="/static/tvchart.js"></script>
 </body>
 </html>
