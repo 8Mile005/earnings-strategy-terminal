@@ -17,6 +17,8 @@ from pydantic import BaseModel
 
 from . import acf_analyzer, acf_data_fetcher, bullish_patterns
 from .agent import main_agent
+from .alerts import send_push_alert
+from .backtester import run_custom_strategy_backtest
 from .macro_news import fetch_macro_environment
 from .recommendation_agent import recommendation_agent
 from .research_summary import TWO_YEAR_RESEARCH_BENCHMARKS, build_live_financial_scorecard
@@ -375,6 +377,19 @@ class Test5KSettingsRequest(BaseModel):
     auto_enabled: Optional[bool] = None
     max_positions: Optional[int] = None
     risk_pct_per_trade: Optional[float] = None
+    exit_profile: Optional[str] = None
+
+
+class BacktestRequest(BaseModel):
+    symbols: Optional[list[str]] = None
+    rsi_min: float = 40.0
+    rsi_max: float = 68.0
+    vol_surge_min: float = 1.25
+    require_above_ema200: bool = True
+    require_green_candle: bool = True
+    stop_atr_mult: float = 2.0
+    rr_target: float = 3.0
+    max_hold_bars: int = 20
 
 
 @app.get("/api/test5k")
@@ -539,6 +554,7 @@ def api_update_test5k_settings(req: Test5KSettingsRequest) -> Dict[str, Any]:
         auto_enabled=req.auto_enabled,
         max_positions=req.max_positions,
         risk_pct_per_trade=req.risk_pct_per_trade,
+        exit_profile=req.exit_profile,
     )
     return test5k_agent.get_dashboard_payload()
 
@@ -591,18 +607,89 @@ def api_get_history(
     date_from: Optional[str] = Query(default=None),
     date_to: Optional[str] = Query(default=None),
     only_taken: bool = Query(default=False),
+    traded_filter: str = Query(default="ALL"),
+    month: Optional[str] = Query(default=None),
     limit: int = Query(default=500, le=5000),
 ) -> Dict[str, Any]:
-    records = query_history(
+    raw_records = query_history(
         status=status,
         ticker=ticker,
         date_from=date_from,
         date_to=date_to,
-        only_taken=only_taken,
-        limit=limit,
+        only_taken=False,
+        limit=max(limit, 1500),
     )
+    unfiltered_enriched = test5k_agent.enrich_history_with_trades(raw_records)
+    enriched = unfiltered_enriched
+    if month and month.upper() != "ALL":
+        m_prefix = month.strip()[:7]
+        enriched = [
+            r for r in enriched
+            if str(r.get("earnings_date") or "").startswith(m_prefix) or str(r.get("scan_date") or "").startswith(m_prefix)
+        ]
+    tf = (traded_filter or "ALL").upper()
+    if only_taken or tf == "TRADED":
+        enriched = [r for r in enriched if r.get("was_traded")]
+    elif tf == "NOT_TRADED":
+        enriched = [r for r in enriched if not r.get("was_traded")]
     runs = get_scan_runs(limit=20)
-    return {"records": records, "runs": runs}
+    return {
+        "records": enriched[:limit],
+        "runs": runs,
+        "monthly_report": test5k_agent.build_monthly_strategy_report(month=month, history_records=unfiltered_enriched),
+    }
+
+
+@app.get("/api/history/monthly-report")
+def api_get_monthly_report(month: Optional[str] = Query(default=None)) -> Dict[str, Any]:
+    return test5k_agent.build_monthly_strategy_report(month=month)
+
+
+@app.get("/api/history/monthly-report/export")
+def api_export_monthly_report(month: Optional[str] = Query(default=None)) -> StreamingResponse:
+    rep = test5k_agent.build_monthly_strategy_report(month=month)
+    raw = query_history(limit=5000)
+    enriched = test5k_agent.enrich_history_with_trades(raw)
+    sel = rep.get("selected_month") or "ALL"
+    if sel != "ALL":
+        enriched = [
+            r for r in enriched
+            if str(r.get("earnings_date") or "").startswith(sel) or str(r.get("scan_date") or "").startswith(sel)
+        ]
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["MONTHLY STRATEGY PERFORMANCE REPORT", f"Period: {sel}"])
+    writer.writerow(["Strategy Name", "Trades", "Wins", "Losses", "Win Rate %", "Total P&L ($)", "ROI on Capital %", "Profit Factor", "Best Stock", "Verdict"])
+    for s in rep.get("strategy_leaderboard", []):
+        writer.writerow([
+            s.get("strategy_name"), s.get("trades_count"), s.get("wins"), s.get("losses"),
+            s.get("win_rate_pct") if s.get("win_rate_pct") is not None else "Pending",
+            s.get("total_pnl"), s.get("return_on_allocated_pct"),
+            s.get("profit_factor") if s.get("profit_factor") is not None else "—",
+            f"{s.get('best_ticker')} (${s.get('best_ticker_pnl')})", s.get("verdict"),
+        ])
+    writer.writerow([])
+    writer.writerow(["TRADED VS NOT TRADED SCANNER HISTORY ARCHIVE"])
+    writer.writerow(["Scan Date", "Earnings Date", "Timing", "Ticker", "Scanner Status", "Score", "Traded Status", "Traded By", "Bot/User P&L ($)", "Pre-Earn %", "Post-1D %", "Reason / Notes"])
+    for r in enriched:
+        writer.writerow([
+            r.get("scan_date"), r.get("earnings_date"), r.get("report_timing"), r.get("ticker"),
+            r.get("strategy_status"), r.get("strategy_score"),
+            "TRADED" if r.get("was_traded") else "NOT TRADED",
+            ", ".join(r.get("traded_by") or []),
+            r.get("trade_pnl_usd") if r.get("trade_pnl_usd") is not None else "",
+            r.get("pre_earnings_return_pct") if r.get("pre_earnings_return_pct") is not None else "",
+            r.get("post_1d_return_pct") if r.get("post_1d_return_pct") is not None else "",
+            r.get("skip_reason") or "",
+        ])
+    output.seek(0)
+    fname = f"earningsedge_monthly_report_{sel}_{ny_today().strftime('%Y%m%d')}.csv"
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={fname}"},
+    )
 
 
 @app.post("/api/history/refresh-outcomes")
@@ -642,6 +729,45 @@ def api_get_research_summary() -> Dict[str, Any]:
     return {
         **TWO_YEAR_RESEARCH_BENCHMARKS,
         "upcoming_financial_scorecard": build_live_financial_scorecard(evaluated),
+    }
+
+
+@app.post("/api/research/backtest")
+def api_run_research_backtest(req: BacktestRequest) -> Dict[str, Any]:
+    try:
+        return run_custom_strategy_backtest(
+            symbols=req.symbols,
+            rsi_min=req.rsi_min,
+            rsi_max=req.rsi_max,
+            vol_surge_min=req.vol_surge_min,
+            require_above_ema200=req.require_above_ema200,
+            require_green_candle=req.require_green_candle,
+            stop_atr_mult=req.stop_atr_mult,
+            rr_target=req.rr_target,
+            max_hold_bars=req.max_hold_bars,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Backtest error: {exc}")
+
+
+@app.post("/api/alerts/test")
+def api_test_push_alert() -> Dict[str, Any]:
+    return send_push_alert(
+        "EarningsEdge Test Alert",
+        f"Telegram/Discord notification channel is active (NY Date: {ny_today().strftime('%Y-%m-%d')}).",
+        force=True,
+    )
+
+
+@app.api_route("/api/cron/tick", methods=["GET", "POST"])
+def api_cron_tick() -> Dict[str, Any]:
+    """External keep-alive / cron endpoint to keep scanner & $10K Bot synchronized."""
+    sync_res = test5k_agent.sync_open_positions()
+    return {
+        "status": "ok",
+        "ny_today": ny_today().strftime("%Y-%m-%d"),
+        "agent_state": main_agent.state,
+        "test5k_sync": sync_res,
     }
 
 

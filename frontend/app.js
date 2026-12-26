@@ -1294,43 +1294,155 @@ async function runAcfBasket() {
 document.getElementById("btnRunAcfAnalyze").addEventListener("click", runAcfAnalyze);
 document.getElementById("btnRunAcfBasket").addEventListener("click", runAcfBasket);
 
-// History & Analytics
+// History Database + Monthly Auto-Investing Strategy Report
 async function loadHistory() {
   const status = document.getElementById("historyStatusFilter").value;
+  const tradedFilter = document.getElementById("historyTradedFilter")?.value || "ALL";
+  const monthSel = document.getElementById("historyMonthSelect")?.value || "";
   const ticker = document.getElementById("historySearch").value.trim();
   const onlyTaken = document.getElementById("historyOnlyTaken").checked;
-  const q = new URLSearchParams({ status, only_taken: onlyTaken });
+  const q = new URLSearchParams({ status, traded_filter: tradedFilter, only_taken: onlyTaken });
+  if (monthSel) q.set("month", monthSel);
   if (ticker) q.set("ticker", ticker);
+
   const data = await apiFetch(`/api/history?${q.toString()}`);
   state.history = data.records || [];
+  if (data.monthly_report) renderMonthlyReportCard(data.monthly_report);
   renderHistoryTable();
+}
+
+function renderMonthlyReportCard(rep) {
+  if (!rep) return;
+  const selEl = document.getElementById("historyMonthSelect");
+  const months = rep.available_months || [];
+  if (selEl) {
+    const curVal = rep.selected_month || "ALL";
+    selEl.innerHTML = `<option value="ALL" ${curVal === "ALL" ? "selected" : ""}>All Months (Cumulative)</option>` +
+      months.map((m) => `<option value="${escHtml(m)}" ${curVal === m ? "selected" : ""}>Month: ${escHtml(m)}</option>`).join("");
+  }
+  const expLink = document.getElementById("btnExportMonthlyReport");
+  if (expLink) {
+    expLink.href = `/api/history/monthly-report/export?month=${encodeURIComponent(rep.selected_month || "ALL")}`;
+  }
+
+  const h = rep.headline || {};
+  const topBadge = document.getElementById("histRepTopStratBadge");
+  if (topBadge) {
+    const sSign = (h.top_strategy_pnl || 0) >= 0 ? "+" : "-";
+    topBadge.textContent = `Winner: ${h.top_strategy || "None"} (${sSign}$${Math.abs(h.top_strategy_pnl || 0).toFixed(2)})`;
+  }
+  const hl = document.getElementById("histRepHeadline");
+  if (hl) {
+    const pSign = (h.bot_pnl || 0) >= 0 ? "+" : "-";
+    hl.textContent = `${rep.selected_month === "ALL" ? "All Months" : rep.selected_month} · Auto Bot ${pSign}$${Math.abs(h.bot_pnl || 0).toFixed(2)} (${h.bot_growth_pct >= 0 ? "+" : ""}${h.bot_growth_pct}%) · Best Strategy: ${h.top_strategy}`;
+  }
+
+  const kpiEl = document.getElementById("histRepKpiRow");
+  if (kpiEl) {
+    const fmtDollar = (v) => `${v >= 0 ? "+" : "-"}$${Math.abs(v || 0).toFixed(2)}`;
+    const uAvg = h.untraded_pass_avg_pre_pct != null ? `${h.untraded_pass_avg_pre_pct >= 0 ? "+" : ""}${h.untraded_pass_avg_pre_pct}% pre-earn` : "Evaluating";
+    kpiEl.innerHTML = `
+      <div class="kpi-box"><div class="kpi-top"><span>Auto Bot Monthly P&amp;L</span></div><div class="kpi-mid"><span class="kpi-num ${h.bot_pnl >= 0 ? "text-emerald" : "text-rose"}">${fmtDollar(h.bot_pnl)}</span><span class="delta-pill ${h.bot_growth_pct >= 0 ? "pos" : "neg"}">${h.bot_growth_pct >= 0 ? "+" : ""}${h.bot_growth_pct}%</span></div><div class="kpi-sub">You: ${fmtDollar(h.user_pnl)} · Macro: ${fmtDollar(h.suggested_pnl)}</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>Setups Traded vs Archived</span></div><div class="kpi-mid"><span class="kpi-num">${h.traded_setups || 0}</span><span class="delta-pill blue">of ${h.total_setups_archived || 0} archived</span></div><div class="kpi-sub">${h.total_trades || 0} total orders in period</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>Skipped / Untraded PASS</span></div><div class="kpi-mid"><span class="kpi-num">${h.untraded_pass_setups || 0}</span><span class="delta-pill">${uAvg}</span></div><div class="kpi-sub">${h.untraded_pass_win_rate != null ? `${h.untraded_pass_win_rate}% skipped pre-earn wins` : "Tracks missed PASS setups"}</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>#1 Strategy This Period</span></div><div class="kpi-mid"><span class="kpi-num" style="font-size:17px;">${escHtml(h.top_strategy || "—")}</span></div><div class="kpi-sub">Earned ${fmtDollar(h.top_strategy_pnl)}</div></div>
+    `;
+  }
+
+  const tlEl = document.getElementById("histMonthlyTimeline");
+  const timeline = rep.monthly_timeline || [];
+  if (tlEl) {
+    tlEl.innerHTML = timeline.length
+      ? `<div class="hist-month-strip">${timeline
+          .map((m) => `
+            <div class="hist-month-chip ${rep.selected_month === m.month ? "active" : ""}" data-pickmonth="${escHtml(m.month)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:3px;">
+                <strong style="color:#fff;">${escHtml(m.label)}</strong>
+                <span class="mono ${m.bot_pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${m.bot_growth_pct >= 0 ? "+" : ""}${m.bot_growth_pct}%</strong></span>
+              </div>
+              <div class="mono" style="font-size:12.5px;color:${m.bot_pnl >= 0 ? "#6ee7b7" : "#fda4af"};font-weight:700;">Bot ${m.bot_pnl >= 0 ? "+" : "-"}$${Math.abs(m.bot_pnl).toFixed(2)}</div>
+              <div class="muted" style="font-size:10.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Top: ${escHtml(m.top_strategy)}</div>
+            </div>`)
+          .join("")}</div>`
+      : "";
+    tlEl.querySelectorAll(".hist-month-chip[data-pickmonth]").forEach((ch) => {
+      ch.addEventListener("click", () => {
+        const sEl = document.getElementById("historyMonthSelect");
+        if (sEl) sEl.value = ch.dataset.pickmonth;
+        loadHistory();
+      });
+    });
+  }
+
+  const lbBody = document.getElementById("histStratLeaderboardBody");
+  const rows = rep.strategy_leaderboard || [];
+  if (lbBody) {
+    lbBody.innerHTML = !rows.length
+      ? `<tr><td colspan="9" class="empty-state">No executed trades recorded in this period yet.</td></tr>`
+      : rows
+          .map((s) => {
+            const vCls = s.verdict === "Strong Edge" ? "badge-pass" : s.verdict === "Profitable" ? "badge-buy" : s.verdict === "Needs Review" ? "badge-fail" : "badge-tbd";
+            return `
+              <tr>
+                <td><strong style="color:#fff;">${escHtml(s.strategy_name)}</strong></td>
+                <td class="num">${s.trades_count} <span class="muted">(${s.open_count} open)</span></td>
+                <td class="num">${s.wins}W / ${s.losses}L</td>
+                <td class="num"><strong>${s.win_rate_pct != null ? `${s.win_rate_pct}%` : "Pending"}</strong></td>
+                <td class="num ${s.total_pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${s.total_pnl >= 0 ? "+" : "-"}$${Math.abs(s.total_pnl).toFixed(2)}</strong></td>
+                <td class="num ${s.return_on_allocated_pct >= 0 ? "text-emerald" : "text-rose"}">${s.return_on_allocated_pct >= 0 ? "+" : ""}${s.return_on_allocated_pct}%</td>
+                <td class="num">${s.profit_factor != null ? s.profit_factor : "—"}</td>
+                <td class="num mono">${escHtml(s.best_ticker || "—")} <span class="${s.best_ticker_pnl >= 0 ? "text-emerald" : "text-rose"}">(${s.best_ticker_pnl >= 0 ? "+" : "-"}$${Math.abs(s.best_ticker_pnl || 0).toFixed(0)})</span></td>
+                <td><span class="badge ${vCls}">${escHtml(s.verdict)}</span></td>
+              </tr>`;
+          })
+          .join("");
+  }
 }
 
 function renderHistoryTable() {
   const tbody = document.getElementById("historyTableBody");
   if (!state.history.length) {
-    tbody.innerHTML = `<tr><td colspan="15" class="empty-state">No archived PASS records yet.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-state">No archived records match current filters.</td></tr>`;
     return;
   }
   tbody.innerHTML = state.history
-    .map((r) => `
+    .map((r) => {
+      const traded = Boolean(r.was_traded);
+      const roleBadges = (r.traded_by || [])
+        .map((lbl) => {
+          const cls = lbl.includes("BOT") ? "badge-trader-agent" : lbl.includes("MACRO") ? "badge-trader-suggested" : lbl.includes("YOU") ? "badge-trader-you" : "badge-tbd";
+          return `<span class="badge ${cls}" style="font-size:10px;">${escHtml(lbl)}</span>`;
+        })
+        .join(" ");
+      const pnlCell = r.trade_pnl_usd != null
+        ? `<strong class="${r.trade_pnl_usd >= 0 ? "text-emerald" : "text-rose"}">${r.trade_pnl_usd >= 0 ? "+" : "-"}$${Math.abs(r.trade_pnl_usd).toFixed(2)}</strong>`
+        : `<span class="muted">—</span>`;
+      const rowStatusTip = escHtml(r.skip_reason || "");
+      return `
       <tr>
-        <td class="mono">${r.scan_date}</td>
-        <td class="mono">${r.earnings_date}</td>
+        <td class="mono">${r.scan_date}<div class="muted" style="font-size:10.5px;">E ${r.earnings_date}</div></td>
         <td>${timingBadge(r.report_timing)}</td>
-        <td><strong class="mono">${r.ticker}</strong> <span class="exch-tag">${r.exchange || "US"}</span></td>
-        <td class="num">${fmtPrice(r.price_at_scan)}</td>
-        <td class="num muted">${fmtNum(r.rsi, 0)} / ${fmtNum(r.adx, 0)} / ${r.dmi ?? "—"}</td>
-        <td><span class="badge ${r.rel_vol_label === "GOOD" ? "badge-pass" : "badge-fail"}">${r.rel_vol_label || "—"}</span></td>
-        <td class="num">${fmtPrice(r.ema_200)}</td>
-        <td>${renderPerfDots(r.perf_others_score, r.perf_others_total || 6)}</td>
+        <td><strong class="mono">${escHtml(r.ticker)}</strong> <span class="exch-tag">${escHtml(r.exchange || "US")}</span></td>
         <td>${statusBadge(r.strategy_status, r.strategy_score, r.strategy_max_score)}</td>
+        <td title="${rowStatusTip}">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">${roleBadges}</div>
+          <div class="muted" style="font-size:10px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${rowStatusTip}</div>
+        </td>
+        <td class="num">${pnlCell}</td>
+        <td class="num">${fmtPrice(r.price_at_scan)}</td>
+        <td class="num muted">${fmtNum(r.rsi, 0)} / ${fmtNum(r.adx, 0)}</td>
+        <td><span class="badge ${r.rel_vol_label === "GOOD" ? "badge-pass" : "badge-fail"}">${r.rel_vol_label || "—"}</span></td>
         <td class="num ${pctClass(r.pre_earnings_return_pct)}">${fmtPct(r.pre_earnings_return_pct)}</td>
         <td class="num ${pctClass(r.post_1d_return_pct)}">${fmtPct(r.post_1d_return_pct)}</td>
         <td class="num ${pctClass(r.post_5d_return_pct)}">${fmtPct(r.post_5d_return_pct)}</td>
-        <td class="num ${pctClass(r.current_return_pct)}">${fmtPct(r.current_return_pct)}</td>
-        <td><button class="ctrl-btn btn-journal" data-id="${r.id}" style="padding:4px 9px;font-size:11px;">${r.user_taken ? "TAKEN" : "Log"}</button></td>
-      </tr>`)
+        <td>
+          <div style="display:flex;gap:4px;">
+            <button class="ctrl-btn btn-journal" data-id="${r.id}" style="padding:4px 8px;font-size:11px;">${traded ? "Edit" : "Log"}</button>
+            <button class="ctrl-btn" onclick="window.openInTvTerminal?.('${escHtml(r.ticker)}')" style="padding:4px 7px;font-size:11px;" title="Open in Chart Terminal PRO">Chart</button>
+          </div>
+        </td>
+      </tr>`;
+    })
     .join("");
   tbody.querySelectorAll(".btn-journal").forEach((btn) => {
     btn.addEventListener("click", (e) => {
@@ -1437,7 +1549,9 @@ document.getElementById("settingsForm").addEventListener("submit", async (e) => 
   const payload = { ...state.settings };
   for (const el of e.target.elements) {
     if (!el.name) continue;
-    payload[el.name] = el.type === "checkbox" ? el.checked : Number(el.value);
+    if (el.type === "checkbox") payload[el.name] = el.checked;
+    else if (el.type === "number") payload[el.name] = Number(el.value);
+    else payload[el.name] = el.value;
   }
   const res = await apiFetch("/api/settings", { method: "POST", body: JSON.stringify(payload) });
   state.settings = res.settings;
@@ -1446,7 +1560,25 @@ document.getElementById("settingsForm").addEventListener("submit", async (e) => 
     renderAllDashViews();
   }
   document.getElementById("settingsModalBackdrop").classList.add("hidden");
-  showToast("Strategy rules updated!");
+  showToast("Strategy rules & alert settings saved!");
+});
+
+document.getElementById("btnTestPushAlert")?.addEventListener("click", async () => {
+  const form = document.getElementById("settingsForm");
+  const payload = { ...state.settings };
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") payload[el.name] = el.checked;
+    else if (el.type === "number") payload[el.name] = Number(el.value);
+    else payload[el.name] = el.value;
+  }
+  try {
+    await apiFetch("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+    const res = await apiFetch("/api/alerts/test", { method: "POST" });
+    showToast(res.sent ? "Test push alert delivered!" : `Alert check: ${res.reason}`);
+  } catch (err) {
+    showToast(`Alert test failed: ${err.message}`);
+  }
 });
 
 function openJournalModal(rec) {
@@ -1525,16 +1657,94 @@ document.getElementById("globalSearchInput").addEventListener("input", (e) => {
   renderScannerTable();
 });
 
-document.getElementById("globalSearchInput").addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    e.target.focus();
+// Global Spotlight Command Palette (Cmd+K / Ctrl+K)
+function openCmdPalette(seedQuery = "") {
+  const bd = document.getElementById("cmdPaletteBackdrop");
+  const inp = document.getElementById("cmdPaletteInput");
+  if (!bd || !inp) return;
+  bd.classList.remove("hidden");
+  inp.value = seedQuery;
+  renderCmdPaletteResults(seedQuery);
+  inp.focus();
+}
+
+function renderCmdPaletteResults(qRaw) {
+  const box = document.getElementById("cmdPaletteResults");
+  if (!box) return;
+  const q = String(qRaw || "").trim();
+  const qUp = q.toUpperCase();
+  const symMatch = /^[A-Z]{1,5}$/.test(qUp) ? qUp : null;
+
+  const navItems = [
+    { label: "Dashboard · Market Command Deck", tab: "dashboard", badge: "Home" },
+    { label: "Chart Terminal PRO (Unlimited TradingView)", tab: "tvchart", badge: "Chart" },
+    { label: "History Database & Monthly Report", tab: "history", badge: "Monthly" },
+    { label: "Joint Trading Journal (3 Diagrams)", tab: "journal", badge: "Journal" },
+    { label: "Test 10K Monthly Challenge Bot", tab: "test5k", badge: "$10K" },
+    { label: "Today & 1D Scanner (PASS / Ignition)", tab: "scanner", badge: "Scan" },
+    { label: "2-Yr Research & Live Backtester", tab: "research", badge: "Study" },
+    { label: "ACF 10-K Intrinsic Valuation", tab: "acf", badge: "10-K" },
+    { label: "Bullish Ideas Lab (67 Patterns)", tab: "bullish", badge: "67" },
+    { label: "Trade Rec Agent (3:1 + Macro)", tab: "recommendations", badge: "Recs" },
+  ];
+
+  const rows = [];
+  if (symMatch) {
+    rows.push(`<button type="button" class="cmd-palette-row" data-cmdsym="${symMatch}" data-cmdaction="tv"><span>Open <strong>${symMatch}</strong> in Chart Terminal PRO</span><span class="badge badge-pass">Chart ↗</span></button>`);
+    rows.push(`<button type="button" class="cmd-palette-row" data-cmdsym="${symMatch}" data-cmdaction="acf"><span>Run SEC 10-K Valuation for <strong>${symMatch}</strong></span><span class="badge badge-buy">ACF 10-K</span></button>`);
+    rows.push(`<button type="button" class="cmd-palette-row" data-cmdsym="${symMatch}" data-cmdaction="bullish"><span>Analyze <strong>${symMatch}</strong> in Bullish Ideas Lab</span><span class="badge badge-watch">Bullish 67</span></button>`);
   }
+
+  navItems
+    .filter((n) => !q || n.label.toLowerCase().includes(q.toLowerCase()))
+    .forEach((n) => {
+      rows.push(`<button type="button" class="cmd-palette-row" data-cmdtab="${n.tab}"><span>${n.label}</span><span class="badge badge-tbd">${n.badge}</span></button>`);
+    });
+
+  box.innerHTML = rows.join("") || `<div class="muted" style="padding:12px;">Type any ticker (e.g. NVDA) or page name...</div>`;
+  box.querySelectorAll("button[data-cmdtab]").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.getElementById("cmdPaletteBackdrop").classList.add("hidden");
+      switchTab(b.dataset.cmdtab);
+    });
+  });
+  box.querySelectorAll("button[data-cmdsym]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const sym = b.dataset.cmdsym;
+      const act = b.dataset.cmdaction;
+      document.getElementById("cmdPaletteBackdrop").classList.add("hidden");
+      if (act === "tv") {
+        window.openInTvTerminal?.(sym);
+      } else if (act === "acf") {
+        const inp = document.getElementById("acfSymInput");
+        if (inp) inp.value = sym;
+        switchTab("acf");
+        document.getElementById("btnAnalyzeAcf")?.click();
+      } else {
+        const inp = document.getElementById("bullishSymInput");
+        if (inp) inp.value = sym;
+        switchTab("bullish");
+        document.getElementById("btnAnalyzeBullish")?.click();
+      }
+    });
+  });
+}
+
+document.getElementById("cmdPaletteInput")?.addEventListener("input", (e) => renderCmdPaletteResults(e.target.value));
+document.getElementById("btnCloseCmdPalette")?.addEventListener("click", () => document.getElementById("cmdPaletteBackdrop")?.classList.add("hidden"));
+document.getElementById("cmdPaletteBackdrop")?.addEventListener("click", (e) => {
+  if (e.target.id === "cmdPaletteBackdrop") e.target.classList.add("hidden");
 });
+document.querySelector(".global-search .kbd")?.addEventListener("click", () => openCmdPalette(document.getElementById("globalSearchInput")?.value || ""));
+
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
-    document.getElementById("globalSearchInput").focus();
+    const bd = document.getElementById("cmdPaletteBackdrop");
+    if (bd?.classList.contains("hidden")) openCmdPalette(document.getElementById("globalSearchInput")?.value || "");
+    else bd?.classList.add("hidden");
+  } else if (e.key === "Escape") {
+    document.getElementById("cmdPaletteBackdrop")?.classList.add("hidden");
   }
 });
 
@@ -1552,6 +1762,8 @@ document.querySelectorAll("#dashTable th.sortable").forEach((th) => {
 
 document.getElementById("calOnlyPassed").addEventListener("change", renderCalendar);
 document.getElementById("historyStatusFilter").addEventListener("change", loadHistory);
+document.getElementById("historyTradedFilter")?.addEventListener("change", loadHistory);
+document.getElementById("historyMonthSelect")?.addEventListener("change", loadHistory);
 document.getElementById("historyOnlyTaken").addEventListener("change", loadHistory);
 document.getElementById("historySearch").addEventListener("input", loadHistory);
 document.getElementById("btnRunScan").addEventListener("click", () => runScan(true));
@@ -2457,6 +2669,8 @@ function renderTest5kDashboard(payload) {
   document.getElementById("t5kStatusMeta").textContent =
     `Test 10K Smart Bot (${ag.state || "READY"}) · 1 Stock per Company (${acc.unique_companies_count || 0} unique) · ${marketStatusTxt}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
+  const exitSel = document.getElementById("t5kExitProfileSelect");
+  if (exitSel && ag.exit_profile) exitSel.value = ag.exit_profile;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
   // Allocation totals across 3 visual buckets matching Dribbble middle card
@@ -2830,6 +3044,20 @@ document.getElementById("btnTest5kSync").addEventListener("click", async () => {
   }
 });
 
+document.getElementById("t5kExitProfileSelect")?.addEventListener("change", async (e) => {
+  try {
+    const data = await apiFetch("/api/test5k/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ exit_profile: e.target.value }),
+    });
+    state.test5kData = data;
+    renderTest5kDashboard(data);
+    showToast(`$10K Bot exit rule switched to ${e.target.selectedOptions[0]?.textContent || e.target.value}`);
+  } catch (err) {
+    showToast(`Failed saving exit rule: ${err.message}`);
+  }
+});
+
 document.getElementById("btnTest5kAutoToggle").addEventListener("click", async () => {
   const cur = Boolean(state.test5kData?.agent?.auto_enabled);
   try {
@@ -3173,7 +3401,8 @@ function renderJointJournal(data) {
   document.getElementById("jSuggestChartStat").textContent = `${s.trades_count || 0} long picks · ${data.unique_companies_suggested || 0} companies`;
 
   document.getElementById("jUserChartSub").textContent = u.trades_count ? `Profit Factor ${formatPfValue(u)} · Safe pullback ${u.max_drawdown_pct || 0}%` : "Add your trade below";
-  document.getElementById("jAgentChartSub").textContent = `$10K Challenge · Max pullback ${a.max_drawdown_pct || 0}%`;
+  const aMfeTxt = a.avg_mfe_r != null ? ` · Avg MFE +${a.avg_mfe_r}R · ${a.be_protected_count || 0} BE Lock` : "";
+  document.getElementById("jAgentChartSub").textContent = `$10K Challenge · Max pullback ${a.max_drawdown_pct || 0}%${aMfeTxt}`;
   document.getElementById("jSuggestChartSub").textContent = s.trades_count ? `SPX500 & Economic News Longs · Max pullback ${s.max_drawdown_pct || 0}%` : "Click Suggest Macro Longs above";
 
   const setChartTot = (elId, cohort) => {
@@ -3794,3 +4023,57 @@ async function loadResearchSummary() {
 }
 
 document.getElementById("btnRefreshResearch")?.addEventListener("click", () => loadResearchSummary());
+
+document.getElementById("btnRunCustomBacktest")?.addEventListener("click", async () => {
+  const btn = document.getElementById("btnRunCustomBacktest");
+  btn.disabled = true;
+  btn.textContent = "Running Backtest...";
+  try {
+    const symsRaw = (document.getElementById("btSymbols")?.value || "").trim();
+    const symbols = symsRaw ? symsRaw.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean) : null;
+    const res = await apiFetch("/api/research/backtest", {
+      method: "POST",
+      body: JSON.stringify({
+        symbols,
+        rsi_min: Number(document.getElementById("btRsiMin")?.value || 40),
+        rsi_max: Number(document.getElementById("btRsiMax")?.value || 68),
+        vol_surge_min: Number(document.getElementById("btVolMin")?.value || 1.25),
+        stop_atr_mult: Number(document.getElementById("btAtrMult")?.value || 2.0),
+        rr_target: Number(document.getElementById("btRrTarget")?.value || 3.0),
+      }),
+    });
+    const box = document.getElementById("btResultsBox");
+    if (box) box.style.display = "block";
+    const s = res.summary || {};
+    document.getElementById("btSummaryCards").innerHTML = `
+      <div class="kpi-box"><div class="kpi-top"><span>2-Yr Net Return</span></div><div class="kpi-mid"><span class="kpi-num ${s.total_return_pct >= 0 ? "text-emerald" : "text-rose"}">${s.total_return_pct >= 0 ? "+" : ""}${s.total_return_pct}%</span><span class="delta-pill ${s.net_pnl_usd >= 0 ? "pos" : "neg"}">$${s.net_pnl_usd}</span></div><div class="kpi-sub">${s.trades_count} simulated trades (${s.symbols_tested} stocks)</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>Win Rate &amp; PF</span></div><div class="kpi-mid"><span class="kpi-num">${s.win_rate_pct}%</span><span class="delta-pill blue">PF ${s.profit_factor}</span></div><div class="kpi-sub">${s.wins} wins / ${s.losses} losses</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>Avg Trade Return</span></div><div class="kpi-mid"><span class="kpi-num ${s.avg_return_pct >= 0 ? "text-emerald" : "text-rose"}">${s.avg_return_pct >= 0 ? "+" : ""}${s.avg_return_pct}%</span><span class="delta-pill">${s.avg_r_multiple}R avg</span></div><div class="kpi-sub">$100 risk per trade</div></div>
+      <div class="kpi-box"><div class="kpi-top"><span>Max Drawdown</span></div><div class="kpi-mid"><span class="kpi-num text-rose">-${s.max_drawdown_pct}%</span></div><div class="kpi-sub">End Eq: $${Number(s.ending_equity || 10000).toLocaleString()}</div></div>
+    `;
+    const eqPts = (res.equity_curve || []).map((p) => Number(p.equity || 10000));
+    document.getElementById("btEquityChart").innerHTML = typeof t5kBuildSplineSvg === "function"
+      ? t5kBuildSplineSvg(eqPts, s.total_return_pct >= 0 ? "#30d158" : "#ff453a", s.total_return_pct >= 0 ? "rgba(48,209,88,0.14)" : "rgba(255,69,58,0.14)", "#0a84ff", `$${Math.round(s.ending_equity || 10000).toLocaleString()}`)
+      : "";
+    document.getElementById("btTradesBody").innerHTML = (res.trades || []).slice(0, 40)
+      .map((t) => `
+        <tr>
+          <td><strong style="color:#fff;">${escHtml(t.ticker)}</strong></td>
+          <td class="mono">${t.entry_date}</td>
+          <td class="mono">${t.exit_date}</td>
+          <td class="num">$${t.entry_price}</td>
+          <td class="num">$${t.exit_price}</td>
+          <td class="num">${t.vol_surge}x</td>
+          <td><span class="badge ${t.outcome === "TP_HIT" ? "badge-pass" : t.outcome === "SL_HIT" ? "badge-fail" : "badge-tbd"}">${escHtml(t.outcome)}</span></td>
+          <td class="num ${t.return_pct >= 0 ? "text-emerald" : "text-rose"}">${t.return_pct >= 0 ? "+" : ""}${t.return_pct}%</td>
+          <td class="num ${t.pnl_usd >= 0 ? "text-emerald" : "text-rose"}"><strong>${t.pnl_usd >= 0 ? "+" : "-"}$${Math.abs(t.pnl_usd).toFixed(2)}</strong></td>
+        </tr>`)
+      .join("");
+    showToast(`2-Yr Backtest complete: ${s.trades_count} trades, PF ${s.profit_factor}`);
+  } catch (err) {
+    showToast(`Backtest error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "▶ Run 2-Yr Backtest";
+  }
+});

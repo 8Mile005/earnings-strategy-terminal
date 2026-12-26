@@ -624,6 +624,103 @@ def test_terminal_chart_module() -> None:
     assert "3m" in tc._TF_CONFIG and "30m" in tc._TF_CONFIG and "2h" in tc._TF_CONFIG
 
 
+def test_monthly_report_mfe_alerts_and_backtester(tmp_path: Path) -> None:
+    import os
+    from unittest.mock import patch
+    import numpy as np
+    import pandas as pd
+    from backend import database as db
+    from backend import backtester, alerts
+    from backend.main import app as fastapi_app
+    from backend.test5k_agent import Test5KAgent
+
+    routes = [getattr(r, "path", "") for r in fastapi_app.routes]
+    for expected in [
+        "/api/history/monthly-report",
+        "/api/history/monthly-report/export",
+        "/api/research/backtest",
+        "/api/alerts/test",
+        "/api/cron/tick",
+    ]:
+        assert expected in routes, f"Missing route {expected}"
+
+    # Verify Backtester on synthetic trend-up OHLCV bars
+    idx = pd.date_range("2024-01-01", periods=300, freq="D")
+    base = 100.0 + np.linspace(0.0, 55.0, 300) + np.sin(np.arange(300) * 0.25) * 1.5
+    vols = np.full(300, 1_000_000.0)
+    vols[220:225] = 2_200_000.0
+    fake_df = pd.DataFrame({
+        "Open": base - 0.5,
+        "High": base + 1.8,
+        "Low": base - 0.8,
+        "Close": base + 0.6,
+        "Volume": vols,
+    }, index=idx)
+    with patch.object(backtester.yf, "download", return_value=fake_df):
+        bt = backtester.run_custom_strategy_backtest(symbols=["NVDA"], rsi_min=20.0, rsi_max=85.0, vol_surge_min=1.0, rr_target=2.0)
+    assert "summary" in bt and "equity_curve" in bt
+    assert bt["summary"]["trades_count"] >= 1
+
+    # Verify Alerts fallback safely when unconfigured
+    res_alert = alerts.send_push_alert("Test", "Body", force=False)
+    assert "sent" in res_alert
+
+    # Verify History Traded vs Untraded + Monthly Report + Exit Profile + MFE/MAE
+    orig_db = db.DB_PATH
+    orig_dir = db.DATA_DIR
+    orig_url = os.environ.pop("DATABASE_URL", None)
+    try:
+        db.DATA_DIR = tmp_path
+        db.DB_PATH = tmp_path / "monthly_report_test.db"
+        db.init_db()
+
+        acc_upd = db.update_test5k_account(exit_profile="TRAILING_2R")
+        assert acc_upd["exit_profile"] == "TRAILING_2R"
+
+        # Save 2 PASS scan records: AAPL (will trade) and MSFT (will NOT trade)
+        from backend.strategy import evaluate_strategy
+        rec_aapl = evaluate_strategy({"ticker": "AAPL", "earnings_date": "2026-12-23", "report_timing": "AMC", "price": 200.0, "perf_quarter": 15.0, "earnings_volatility": 5.0, "dmi": 5.0, "adx": 22.0, "rsi": 50.0, "rel_vol_ratio": 1.2, "rel_vol_label": "GOOD", "volatility_weekly": 4.0, "ema_200": 180.0, "inst_ownership": 60.0, "short_float": 2.0, "perf_others": {"day": 1, "week": 1, "month": 1, "qtr": 1, "half": 1, "year": 1}}, db.get_settings())
+        rec_msft = evaluate_strategy({"ticker": "MSFT", "earnings_date": "2026-12-24", "report_timing": "BMO", "price": 400.0, "perf_quarter": 12.0, "earnings_volatility": 4.5, "dmi": 4.0, "adx": 24.0, "rsi": 52.0, "rel_vol_ratio": 1.1, "rel_vol_label": "GOOD", "volatility_weekly": 3.5, "ema_200": 370.0, "inst_ownership": 70.0, "short_float": 1.5, "perf_others": {"day": 1, "week": 1, "month": 1, "qtr": 1, "half": 1, "year": 1}}, db.get_settings())
+        db.save_scan_snapshot("2026-12-22", "2026-12-24", [rec_aapl, rec_msft], db.get_settings())
+
+        tr = db.insert_test5k_trade({
+            "ticker": "AAPL",
+            "company_name": "Apple Inc.",
+            "strategy_name": "Pre-Earnings Strategy",
+            "entry_price": 200.0,
+            "stop_loss": 190.0,
+            "take_profit": 230.0,
+            "shares": 5.0,
+            "allocated_capital": 1000.0,
+            "risk_amount": 50.0,
+            "target_profit_amount": 150.0,
+            "trader_role": "AGENT",
+            "side": "LONG",
+        })
+        db.update_open_test5k_mark_to_market(tr["id"], 216.0, highest_price=216.0, lowest_price=198.0, mfe_r=1.6, mae_r=0.2, new_stop_loss=200.0, breakeven_armed=1)
+        db.close_test5k_trade(tr["id"], exit_price=230.0, status="CLOSED_TP", exit_reason="Hit +3R TP")
+
+        agent = Test5KAgent()
+        enriched = agent.enrich_history_with_trades(db.query_history(limit=100))
+        by_sym = {r["ticker"]: r for r in enriched}
+        assert by_sym["AAPL"]["was_traded"] is True
+        assert "$10K BOT" in by_sym["AAPL"]["traded_by"]
+        assert by_sym["AAPL"]["trade_pnl_usd"] == 150.0
+        assert by_sym["MSFT"]["was_traded"] is False
+        assert "NOT TRADED" in by_sym["MSFT"]["traded_by"]
+
+        rep = agent.build_monthly_strategy_report(month="ALL", history_records=enriched)
+        assert rep["headline"]["top_strategy"] == "Pre-Earnings Strategy"
+        assert rep["headline"]["top_strategy_pnl"] == 150.0
+        assert rep["headline"]["traded_setups"] == 1
+        assert rep["headline"]["untraded_pass_setups"] == 1
+    finally:
+        db.DB_PATH = orig_db
+        db.DATA_DIR = orig_dir
+        if orig_url is not None:
+            os.environ["DATABASE_URL"] = orig_url
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
@@ -635,4 +732,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as td:
         test_sqlite_history_and_analytics(Path(td))
         test_test5k_agent_and_db(Path(td))
+        test_monthly_report_mfe_alerts_and_backtester(Path(td) / "sub_rep")
     print("ALL TESTS PASSED")

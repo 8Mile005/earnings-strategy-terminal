@@ -272,6 +272,20 @@
       defaultStyle: { color: "#ff9f0a", lineWidth: 2, lineStyle: 0 },
       styleDefs: [{ key: "color", label: "%R Line" }],
     },
+    vp: {
+      type: "vp", name: "Volume Profile (Visible Range)", shortName: "VolProfile", pane: "overlay",
+      desc: "Horizontal volume-by-price histogram on right edge + Point of Control (POC).",
+      defaultParams: { bins: 24, showPOC: true },
+      paramDefs: [
+        { key: "bins", label: "Price Rows (Bins)", type: "int", min: 8, max: 60, step: 2 },
+        { key: "showPOC", label: "Show Point of Control (POC)", type: "bool" },
+      ],
+      defaultStyle: { color: "#0a84ff", color2: "#ffd60a", lineWidth: 1, lineStyle: 0 },
+      styleDefs: [
+        { key: "color", label: "Profile Bars Color" },
+        { key: "color2", label: "POC Line Color" },
+      ],
+    },
   };
 
   function getSourceArray(candles, source = "close") {
@@ -764,6 +778,41 @@
       });
       return { main: applyOffset(times, wr, 0) };
     }
+    if (type === "vp") {
+      const bins = Math.max(8, Math.min(60, parseInt(p.bins, 10) || 24));
+      let lo = Infinity, hi = -Infinity;
+      candles.forEach((c) => {
+        if (c.low < lo) lo = c.low;
+        if (c.high > hi) hi = c.high;
+      });
+      const span = Math.max(0.01, hi - lo);
+      const step = span / bins;
+      const buckets = new Array(bins).fill(0);
+      candles.forEach((c, idx) => {
+        const tp = (c.high + c.low + c.close) / 3;
+        const bIdx = Math.max(0, Math.min(bins - 1, Math.floor((tp - lo) / step)));
+        buckets[bIdx] += volArr[idx] || 1;
+      });
+      const maxVol = Math.max(1, ...buckets);
+      let pocIdx = 0;
+      for (let i = 1; i < bins; i++) {
+        if (buckets[i] > buckets[pocIdx]) pocIdx = i;
+      }
+      const pocPrice = lo + (pocIdx + 0.5) * step;
+      return {
+        bins,
+        lo,
+        step,
+        pocPrice,
+        buckets: buckets.map((v, idx) => ({
+          low: lo + idx * step,
+          high: lo + (idx + 1) * step,
+          ratio: v / maxVol,
+          vol: v,
+          isPoc: idx === pocIdx,
+        })),
+      };
+    }
     return {};
   }
 
@@ -774,6 +823,7 @@
     if (["ema", "sma", "wma", "donchian", "adx", "atr", "cci", "mfi", "willr"].includes(ind.type)) {
       return `${def.shortName} (${p.length})`;
     }
+    if (ind.type === "vp") return `Vol Profile (${p.bins}b)`;
     if (ind.type === "rsi") return `RSI (${p.length}${p.showMA ? `, MA ${p.maLength}` : ""})`;
     if (ind.type === "bb") return `BB (${p.length}, ${p.mult})`;
     if (ind.type === "supertrend") return `SuperTrend (${p.atrPeriod}, ${p.mult})`;

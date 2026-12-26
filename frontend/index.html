@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="darkreader-lock" />
   <title>EarningsEdge — Pre-Earnings & ACF Valuation Terminal</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M16 6l8.5 5v10L16 26l-8.5-5V11L16 6z' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -473,11 +475,38 @@
                 <button class="ctrl-btn" id="btnTvpIndicators">ƒ Indicators <span class="badge badge-pass" id="tvpIndBadge" style="margin-left:3px;">4</span></button>
                 <button class="ctrl-btn" id="btnTvpCompare" title="Overlay Comparison Symbol">+ Compare</button>
                 <button class="ctrl-btn active" id="btnTvpToggleEarnings" title="Show/Hide Earnings Beat/Miss Markers">E</button>
+                <button class="ctrl-btn" id="btnTvpPlotTrades" title="Plot My Journal &amp; Bot Trades on Candles">Trades</button>
                 <button class="ctrl-btn" id="btnTvpPlotPlan" title="Plot 3:1 Entry / Stop / Target Lines">3:1</button>
+                <button class="ctrl-btn" id="btnTvpReplay" title="TradingView Bar Replay (Step Bar-by-Bar)">⏪ Replay</button>
+                <button class="ctrl-btn" id="btnTvpAlerts" title="Price &amp; Indicator Alerts">🔔 Alerts</button>
+                <select id="tvpLayoutSelect" class="ctrl-select" title="Multi-Chart Split View">
+                  <option value="1x1" selected>1×1 Single</option>
+                  <option value="2h">2-Chart Split</option>
+                  <option value="4g">4-Chart Grid</option>
+                </select>
                 <button class="ctrl-btn" id="btnTvpChartSettings" title="Chart Colors, Scales &amp; Crosshair Settings">⚙ Chart</button>
                 <button class="ctrl-btn" id="btnTvpSnapshot" title="Download Chart PNG Snapshot">📷</button>
                 <button class="ctrl-btn active" id="btnTvpToggleDock" title="Show/Hide Trade &amp; News Dock">◫ Dock</button>
                 <button class="ctrl-btn" id="btnTvpFullscreen" title="Expand / Exit Bigger Chart (Esc)">⛶ Big Chart</button>
+              </div>
+
+              <!-- Price & Indicator Alerts Studio Popover -->
+              <div class="tvp-compare-popover hidden" id="tvpAlertsPopover" style="width:min(410px,94vw);right:14px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <strong style="font-size:13px;color:#fff;">Price &amp; Indicator Alerts</strong>
+                  <button class="icon-btn-subtle" id="btnCloseTvpAlerts">✕</button>
+                </div>
+                <div style="display:grid;grid-template-columns:1.2fr 1fr auto;gap:6px;align-items:center;">
+                  <select id="tvpAlertCond" class="ctrl-select">
+                    <option value="ABOVE">Price Cross Above</option>
+                    <option value="BELOW">Price Cross Below</option>
+                    <option value="RSI_LT">RSI(14) Under</option>
+                    <option value="RSI_GT">RSI(14) Above</option>
+                  </select>
+                  <input id="tvpAlertVal" type="number" step="0.01" class="ctrl-input mono" placeholder="Value" />
+                  <button class="ctrl-btn-primary" id="btnAddTvpAlert">+ Alert</button>
+                </div>
+                <div id="tvpAlertsList" style="display:flex;flex-direction:column;gap:5px;margin-top:10px;max-height:170px;overflow-y:auto;"></div>
               </div>
 
               <!-- Compare Ticker Popover -->
@@ -523,6 +552,24 @@
               </div>
             </div>
 
+            <!-- Bar Replay Toolbar (Hidden unless Replay Active) -->
+            <div class="tvp-replay-bar hidden" id="tvpReplayBar">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-watch">⏪ BAR REPLAY</span>
+                <button class="ctrl-btn" id="btnReplayPick" style="padding:4px 9px;font-size:11px;">Pick Start Bar on Chart</button>
+                <button class="ctrl-btn" id="btnReplayStepBack" style="padding:4px 9px;font-size:11px;">⏮</button>
+                <button class="ctrl-btn-primary" id="btnReplayPlay" style="padding:4px 12px;font-size:11px;">▶ Play</button>
+                <button class="ctrl-btn" id="btnReplayStepFwd" style="padding:4px 9px;font-size:11px;">⏭ Step</button>
+                <select id="tvpReplaySpeed" class="ctrl-select" style="height:26px;font-size:11px;">
+                  <option value="900">1x Speed</option>
+                  <option value="450" selected>2x Speed</option>
+                  <option value="200">5x Fast</option>
+                </select>
+                <span class="mono" id="tvpReplayDateLbl" style="font-size:11.5px;color:#64d2ff;">Select starting candle...</span>
+              </div>
+              <button class="ctrl-btn" id="btnReplayExit" style="padding:4px 9px;font-size:11px;color:#fda4af;">✕ Exit Replay</button>
+            </div>
+
             <!-- Main TradingView 3-Pane Body -->
             <div class="tvp-body">
               <!-- Left Vertical Drawing Toolbar -->
@@ -540,7 +587,8 @@
                 <div style="width:24px;height:1px;background:var(--border);margin:2px 0;"></div>
                 <button class="tvp-tool-btn" id="btnTvpMagnet" title="Magnet Mode (Snap to Candle OHLC)">🧲</button>
                 <button class="tvp-tool-btn active" id="btnTvpToggleDraws" title="Show/Hide All Drawings">👁</button>
-                <button class="tvp-tool-btn" id="btnTvpUndoDraw" title="Undo Last Drawing">↩</button>
+                <button class="tvp-tool-btn" id="btnTvpUndoDraw" title="Undo Last Drawing (Cmd+Z)">↩</button>
+                <button class="tvp-tool-btn" id="btnTvpRedoDraw" title="Redo Drawing (Cmd+Y)">↪</button>
                 <button class="tvp-tool-btn" id="btnTvpClearDraw" title="Clear All Drawings" style="color:#fda4af;">🗑</button>
               </div>
 
@@ -590,6 +638,9 @@
 
                 <!-- Stackable Lower Oscillator Panes -->
                 <div class="tvp-osc-container" id="tvpOscContainer"></div>
+
+                <!-- Multi-Chart Synchronized Split Grid (2-Pane / 4-Pane Mode) -->
+                <div class="tvp-split-grid hidden" id="tvpSplitGrid"></div>
 
                 <!-- TradingView Bottom Date Range & Right-Scale Strip -->
                 <div class="tvp-bottom-bar">
@@ -769,28 +820,77 @@
         <section class="tab-panel" id="tab-history">
           <div class="page-head">
             <div>
-              <h1>Persistent Strategy History Database</h1>
-              <p class="muted">Filtered setups saved in SQLite. Refresh realized outcomes after 1–2 months to track pre-earnings and post-earnings profit.</p>
+              <h1>History Database &amp; Monthly Auto-Investing Report</h1>
+              <p class="muted">See every setup saved by the scanner, which ones your Bot/You traded vs skipped, and every month's winning strategy report.</p>
             </div>
             <div class="page-controls">
+              <select id="historyMonthSelect" class="ctrl-select" title="Choose Month for Strategy Report">
+                <option value="ALL">All Months</option>
+              </select>
               <button class="ctrl-btn" id="btnRefreshOutcomes">Refresh Realized Outcomes</button>
-              <a class="ctrl-btn-primary" href="/api/export/csv?source=history" target="_blank">Export Full CSV</a>
+              <a class="ctrl-btn-primary" id="btnExportMonthlyReport" href="/api/history/monthly-report/export" target="_blank">Monthly Report CSV</a>
+            </div>
+          </div>
+
+          <!-- Monthly Auto-Investing Progress & Strategy Leaderboard -->
+          <div class="card" id="historyMonthlyReportCard" style="padding:18px 20px;margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+              <div>
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64d2ff;">Monthly Auto-Investing Progress &amp; Strategy Scorecard</div>
+                <h3 style="margin:2px 0 0;color:#fff;font-size:16px;" id="histRepHeadline">Loading monthly performance summary...</h3>
+              </div>
+              <span class="badge badge-pass" id="histRepTopStratBadge">#1 Strategy</span>
+            </div>
+
+            <div class="kpi-row" id="histRepKpiRow" style="margin-bottom:14px;"></div>
+
+            <!-- Month-by-Month Progress Strip -->
+            <div id="histMonthlyTimeline" style="margin-bottom:14px;"></div>
+
+            <!-- Strategy Leaderboard Table -->
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Strategy Name</th>
+                    <th class="num">Trades Taken</th>
+                    <th class="num">Wins / Losses</th>
+                    <th class="num">Win Rate %</th>
+                    <th class="num">Total Earned ($)</th>
+                    <th class="num">ROI on Cap %</th>
+                    <th class="num">Profit Factor</th>
+                    <th class="num">Best Stock</th>
+                    <th>Monthly Verdict</th>
+                  </tr>
+                </thead>
+                <tbody id="histStratLeaderboardBody">
+                  <tr><td colspan="9" class="empty-state">Loading monthly strategy leaderboard...</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
           <div class="card toolbar-card">
             <div class="filter-group">
-              <span class="filter-label">Status:</span>
+              <span class="filter-label">Scanner Verdict:</span>
               <select id="historyStatusFilter" class="ctrl-select">
-                <option value="PASS" selected>PASS Only</option>
-                <option value="ALL">All Saved Records</option>
+                <option value="PASS">PASS Only</option>
+                <option value="ALL" selected>All Saved Setups</option>
                 <option value="WATCHLIST">WATCHLIST Only</option>
                 <option value="FAIL">FAIL Only</option>
               </select>
             </div>
+            <div class="filter-group">
+              <span class="filter-label">Traded vs Skipped:</span>
+              <select id="historyTradedFilter" class="ctrl-select">
+                <option value="ALL" selected>All (Traded + Not Traded)</option>
+                <option value="TRADED">Traded Only ($10K Bot / You / Macro)</option>
+                <option value="NOT_TRADED">Not Traded / Skipped Only</option>
+              </select>
+            </div>
             <label class="toggle-inline">
               <input type="checkbox" id="historyOnlyTaken" />
-              <span>My Taken Trades Only</span>
+              <span>My Manual Logs Only</span>
             </label>
             <input type="text" class="ctrl-input" id="historySearch" placeholder="Filter by ticker..." style="margin-left:auto;" />
           </div>
@@ -800,20 +900,18 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Scan Date</th>
-                    <th>Earnings Date</th>
+                    <th>Scan / Earn Date</th>
                     <th>Timing</th>
                     <th>Ticker</th>
+                    <th>Rule Verdict</th>
+                    <th>Traded vs Skipped</th>
+                    <th class="num">Trade P&amp;L ($)</th>
                     <th class="num">Scan Price</th>
-                    <th class="num">RSI / ADX / DMI</th>
+                    <th class="num">RSI / ADX</th>
                     <th>Rel Vol</th>
-                    <th class="num">EMA 200</th>
-                    <th>Perf Others</th>
-                    <th>Score</th>
                     <th class="num">Pre-Earn %</th>
                     <th class="num">Post-1D %</th>
                     <th class="num">Post-5D %</th>
-                    <th class="num">Current %</th>
                     <th>Journal</th>
                   </tr>
                 </thead>
@@ -1358,6 +1456,11 @@
                 <h1 class="t5k-title">Test 10K Monthly Challenge</h1>
               </div>
               <div class="t5k-actions">
+                <select id="t5kExitProfileSelect" class="t5k-btn-ghost" title="Bot Smart Exit Rule">
+                  <option value="BREAKEVEN_1_5R">Exit: BE @ +1.5R</option>
+                  <option value="TRAILING_2R">Exit: Trail @ +2R</option>
+                  <option value="STATIC_3R">Exit: Static 3:1</option>
+                </select>
                 <button class="t5k-btn-ghost" id="btnTest5kSync">Sync Live Prices</button>
                 <button class="t5k-btn-ghost" id="btnTest5kAutoToggle">Auto-Trade: ON</button>
                 <a class="t5k-btn-ghost" href="/api/test5k/export/csv" target="_blank">Export CSV</a>
@@ -1738,6 +1841,46 @@
           <div class="card table-section" style="margin-bottom:16px;">
             <div class="table-head-bar">
               <div>
+                <h3>Live On-Demand 2-Year Strategy Simulator (Test Your Custom Mix-Up Rules)</h3>
+                <p class="muted" style="font-size:12px;">Enter any RSI, volume surge, stop ATR, and Risk-Reward ratio to backtest across real 2-year market candles right now.</p>
+              </div>
+              <button class="ctrl-btn-primary" id="btnRunCustomBacktest">▶ Run 2-Yr Backtest</button>
+            </div>
+            <div class="form-grid" style="padding:12px 16px;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;">
+              <label>RSI Min<input type="number" id="btRsiMin" class="ctrl-input mono" value="40" /></label>
+              <label>RSI Max<input type="number" id="btRsiMax" class="ctrl-input mono" value="68" /></label>
+              <label>Min 2d Vol Surge (x)<input type="number" id="btVolMin" step="0.05" class="ctrl-input mono" value="1.25" /></label>
+              <label>Stop Loss (ATR×)<input type="number" id="btAtrMult" step="0.2" class="ctrl-input mono" value="2.0" /></label>
+              <label>Target R:R<input type="number" id="btRrTarget" step="0.5" class="ctrl-input mono" value="3.0" /></label>
+              <label>Tickers (blank = Top 20)<input type="text" id="btSymbols" class="ctrl-input mono" placeholder="NVDA,AAPL,ANF" /></label>
+            </div>
+            <div id="btResultsBox" style="padding:0 16px 16px;display:none;">
+              <div class="kpi-row" id="btSummaryCards" style="margin-bottom:12px;"></div>
+              <div id="btEquityChart" class="journal-svg-box" style="margin-bottom:12px;min-height:170px;"></div>
+              <div class="table-scroll" style="max-height:240px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Ticker</th>
+                      <th>Entry Date</th>
+                      <th>Exit Date</th>
+                      <th class="num">Entry $</th>
+                      <th class="num">Exit $</th>
+                      <th class="num">Vol Surge</th>
+                      <th>Outcome</th>
+                      <th class="num">Return %</th>
+                      <th class="num">P&amp;L ($100 risk)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="btTradesBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card table-section" style="margin-bottom:16px;">
+            <div class="table-head-bar">
+              <div>
                 <h3>2-Year Strategy Backtest Comparison (Earnings &amp; Mix-Up Long Strategies)</h3>
                 <p class="muted" style="font-size:12px;">Comparing baseline filters against our new Earnings Ignition (Up-Vol + Financial Quality) and Vol-Squeeze / Pullback 3:1 Long Mix-Up systems.</p>
               </div>
@@ -1759,6 +1902,46 @@
                   <tr><td colspan="7" class="empty-state">Loading 2-year backtest benchmarks...</td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="card table-section" style="margin-bottom:16px;">
+            <div class="table-head-bar">
+              <div>
+                <h3>Live On-Demand 2-Year Strategy Simulator (Test Your Custom Mix-Up Rules)</h3>
+                <p class="muted" style="font-size:12px;">Enter any RSI, volume surge, stop ATR, and Risk-Reward ratio to backtest across real 2-year market candles right now.</p>
+              </div>
+              <button class="ctrl-btn-primary" id="btnRunCustomBacktest">▶ Run 2-Yr Backtest</button>
+            </div>
+            <div class="form-grid" style="padding:12px 16px;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;">
+              <label>RSI Min<input type="number" id="btRsiMin" class="ctrl-input mono" value="40" /></label>
+              <label>RSI Max<input type="number" id="btRsiMax" class="ctrl-input mono" value="68" /></label>
+              <label>Min 2d Vol Surge (x)<input type="number" id="btVolMin" step="0.05" class="ctrl-input mono" value="1.25" /></label>
+              <label>Stop Loss (ATR×)<input type="number" id="btAtrMult" step="0.2" class="ctrl-input mono" value="2.0" /></label>
+              <label>Target R:R<input type="number" id="btRrTarget" step="0.5" class="ctrl-input mono" value="3.0" /></label>
+              <label>Tickers (blank = Top 20)<input type="text" id="btSymbols" class="ctrl-input mono" placeholder="NVDA,AAPL,ANF" /></label>
+            </div>
+            <div id="btResultsBox" style="padding:0 16px 16px;display:none;">
+              <div class="kpi-row" id="btSummaryCards" style="margin-bottom:12px;"></div>
+              <div id="btEquityChart" class="journal-svg-box" style="margin-bottom:12px;min-height:170px;"></div>
+              <div class="table-scroll" style="max-height:240px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Ticker</th>
+                      <th>Entry Date</th>
+                      <th>Exit Date</th>
+                      <th class="num">Entry $</th>
+                      <th class="num">Exit $</th>
+                      <th class="num">Vol Surge</th>
+                      <th>Outcome</th>
+                      <th class="num">Return %</th>
+                      <th class="num">P&amp;L ($100 risk)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="btTradesBody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -1922,6 +2105,26 @@
           <label class="toggle-inline"><input type="checkbox" name="require_good_rel_vol" /><span>Strictly require Relative Volume = GOOD</span></label>
           <label class="toggle-inline"><input type="checkbox" name="auto_save_history" /><span>Auto-save filtered PASS scans into History DB</span></label>
         </div>
+
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div>
+              <strong style="color:#fff;font-size:13.5px;">Telegram / Discord Live Signal Alerts &amp; 24/7 Cron</strong>
+              <div class="muted" style="font-size:11px;">Receive instant alerts when PASS/IGNITION stocks or $10K Bot +3R exits trigger.</div>
+            </div>
+            <button type="button" class="ctrl-btn" id="btnTestPushAlert" style="font-size:11px;">Send Test Alert</button>
+          </div>
+          <label class="toggle-inline" style="margin-bottom:8px;"><input type="checkbox" name="alerts_enabled" /><span>Enable Telegram / Discord webhook notifications</span></label>
+          <div class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">
+            <label>Telegram Bot Token<input type="text" name="telegram_bot_token" placeholder="123456:ABC..." /></label>
+            <label>Telegram Chat ID<input type="text" name="telegram_chat_id" placeholder="-100... or User ID" /></label>
+            <label>Discord Webhook URL<input type="text" name="discord_webhook_url" placeholder="https://discord.com/api/webhooks/..." /></label>
+          </div>
+          <div class="muted" style="font-size:10.5px;margin-top:6px;">
+            Cloud Keep-Alive Cron URL (ping every 5–10m via UptimeRobot): <code class="mono" style="color:#64d2ff;">/api/cron/tick</code>
+          </div>
+        </div>
+
         <div class="modal-footer">
           <button type="button" class="ctrl-btn" id="btnCancelSettings">Cancel</button>
           <button type="submit" class="ctrl-btn-primary">Save &amp; Re-Evaluate</button>
@@ -2137,6 +2340,18 @@
           <button type="button" class="ctrl-btn-primary" id="btnSaveTvpChartModal">Ok</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Global Cmd+K Command Palette -->
+  <div class="modal-backdrop hidden" id="cmdPaletteBackdrop">
+    <div class="modal cmd-palette-modal">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;">
+        <span style="color:#60a5fa;font-weight:700;">⌘K</span>
+        <input id="cmdPaletteInput" class="ctrl-input" placeholder="Type ticker (NVDA, AAPL) or page (History, Journal, Test 10K, Chart)..." style="flex:1;background:transparent;border:none;font-size:14px;" />
+        <button class="icon-btn-subtle" id="btnCloseCmdPalette">Esc</button>
+      </div>
+      <div id="cmdPaletteResults" style="padding:10px 14px;max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
     </div>
   </div>
 

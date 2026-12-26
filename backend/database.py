@@ -39,6 +39,10 @@ DEFAULT_STRATEGY_SETTINGS: Dict[str, Any] = {
     "min_perf_others": 3,
     "exchanges": ["NYSE", "NASDAQ", "AMEX"],
     "auto_save_history": True,
+    "alerts_enabled": False,
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "discord_webhook_url": "",
 }
 
 
@@ -268,6 +272,14 @@ def init_db() -> None:
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS lessons TEXT")
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS why_taken TEXT")
             _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS macro_context TEXT")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS mfe_r {float_t}")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS mae_r {float_t}")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS mfe_pct {float_t}")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS mae_pct {float_t}")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS highest_price {float_t}")
+            _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS lowest_price {float_t}")
+            _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN IF NOT EXISTS breakeven_armed INTEGER NOT NULL DEFAULT 0")
+            _exec(conn, "ALTER TABLE test5k_account ADD COLUMN IF NOT EXISTS exit_profile TEXT NOT NULL DEFAULT 'BREAKEVEN_1_5R'")
         else:
             cols = {r["name"] for r in _exec(conn, "PRAGMA table_info(test5k_trades)").fetchall()}
             if "trader_role" not in cols:
@@ -290,6 +302,23 @@ def init_db() -> None:
                 _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN why_taken TEXT")
             if "macro_context" not in cols:
                 _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN macro_context TEXT")
+            if "mfe_r" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN mfe_r {float_t}")
+            if "mae_r" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN mae_r {float_t}")
+            if "mfe_pct" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN mfe_pct {float_t}")
+            if "mae_pct" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN mae_pct {float_t}")
+            if "highest_price" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN highest_price {float_t}")
+            if "lowest_price" not in cols:
+                _exec(conn, f"ALTER TABLE test5k_trades ADD COLUMN lowest_price {float_t}")
+            if "breakeven_armed" not in cols:
+                _exec(conn, "ALTER TABLE test5k_trades ADD COLUMN breakeven_armed INTEGER NOT NULL DEFAULT 0")
+            acc_cols = {r["name"] for r in _exec(conn, "PRAGMA table_info(test5k_account)").fetchall()}
+            if "exit_profile" not in acc_cols:
+                _exec(conn, "ALTER TABLE test5k_account ADD COLUMN exit_profile TEXT NOT NULL DEFAULT 'BREAKEVEN_1_5R'")
 
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_status ON test5k_trades(status)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_strategy ON test5k_trades(strategy_name)")
@@ -695,18 +724,21 @@ def update_test5k_account(
     max_positions: Optional[int] = None,
     risk_pct_per_trade: Optional[float] = None,
     last_cycle_at: Optional[str] = None,
+    exit_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     acc = get_test5k_account()
     new_auto = int(auto_enabled) if auto_enabled is not None else int(acc["auto_enabled"])
     new_max = int(max_positions) if max_positions is not None else int(acc["max_positions"])
     new_risk = float(risk_pct_per_trade) if risk_pct_per_trade is not None else float(acc["risk_pct_per_trade"])
     new_cycle = last_cycle_at if last_cycle_at is not None else acc.get("last_cycle_at")
+    valid_profiles = {"STATIC_3R", "BREAKEVEN_1_5R", "TRAILING_2R"}
+    new_profile = exit_profile if exit_profile in valid_profiles else (acc.get("exit_profile") or "BREAKEVEN_1_5R")
     now_iso = utc_now_iso()
     with get_conn() as conn:
         _exec(
             conn,
-            "UPDATE test5k_account SET auto_enabled = ?, max_positions = ?, risk_pct_per_trade = ?, last_cycle_at = ?, updated_at = ? WHERE id = 1",
-            (new_auto, new_max, new_risk, new_cycle, now_iso),
+            "UPDATE test5k_account SET auto_enabled = ?, max_positions = ?, risk_pct_per_trade = ?, last_cycle_at = ?, exit_profile = ?, updated_at = ? WHERE id = 1",
+            (new_auto, new_max, new_risk, new_cycle, new_profile, now_iso),
         )
     return get_test5k_account()
 
@@ -881,21 +913,52 @@ def insert_test5k_trade(trade: Dict[str, Any]) -> Dict[str, Any]:
         return dict(created)
 
 
-def update_open_test5k_mark_to_market(trade_id: int, current_price: float) -> None:
+def update_open_test5k_mark_to_market(
+    trade_id: int,
+    current_price: float,
+    highest_price: Optional[float] = None,
+    lowest_price: Optional[float] = None,
+    mfe_r: Optional[float] = None,
+    mae_r: Optional[float] = None,
+    mfe_pct: Optional[float] = None,
+    mae_pct: Optional[float] = None,
+    new_stop_loss: Optional[float] = None,
+    breakeven_armed: Optional[int] = None,
+) -> None:
     now_iso = utc_now_iso()
     with get_conn() as conn:
-        row = _exec(conn, "SELECT entry_price, shares, status, side, fees FROM test5k_trades WHERE id = ?", (trade_id,)).fetchone()
+        row = _exec(
+            conn,
+            "SELECT entry_price, stop_loss, shares, status, side, fees, highest_price, lowest_price, mfe_r, mae_r, mfe_pct, mae_pct, breakeven_armed FROM test5k_trades WHERE id = ?",
+            (trade_id,),
+        ).fetchone()
         if not row or row["status"] != "OPEN":
             return
         cur_p = round(float(current_price), 2)
         side = (row["side"] or "LONG").upper()
         direction = -1.0 if side == "SHORT" else 1.0
         fees = float(row["fees"] or 0.0)
-        unreal = round(((cur_p - float(row["entry_price"])) * direction * float(row["shares"])) - fees, 2)
+        entry = float(row["entry_price"])
+        unreal = round(((cur_p - entry) * direction * float(row["shares"])) - fees, 2)
+
+        hi_p = round(max(cur_p, float(highest_price or row["highest_price"] or entry)), 2)
+        lo_p = round(min(cur_p, float(lowest_price or row["lowest_price"] or entry)), 2)
+        eff_mfe_r = mfe_r if mfe_r is not None else row["mfe_r"]
+        eff_mae_r = mae_r if mae_r is not None else row["mae_r"]
+        eff_mfe_pct = mfe_pct if mfe_pct is not None else row["mfe_pct"]
+        eff_mae_pct = mae_pct if mae_pct is not None else row["mae_pct"]
+        eff_sl = round(float(new_stop_loss), 2) if new_stop_loss is not None else float(row["stop_loss"])
+        eff_be = int(breakeven_armed) if breakeven_armed is not None else int(row["breakeven_armed"] or 0)
+
         _exec(
             conn,
-            "UPDATE test5k_trades SET current_price = ?, unrealized_pnl = ?, last_checked_at = ? WHERE id = ?",
-            (cur_p, unreal, now_iso, trade_id),
+            """
+            UPDATE test5k_trades
+            SET current_price = ?, unrealized_pnl = ?, highest_price = ?, lowest_price = ?,
+                mfe_r = ?, mae_r = ?, mfe_pct = ?, mae_pct = ?, stop_loss = ?, breakeven_armed = ?, last_checked_at = ?
+            WHERE id = ?
+            """,
+            (cur_p, unreal, hi_p, lo_p, eff_mfe_r, eff_mae_r, eff_mfe_pct, eff_mae_pct, eff_sl, eff_be, now_iso, trade_id),
         )
 
 

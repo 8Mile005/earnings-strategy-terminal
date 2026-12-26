@@ -225,6 +225,18 @@ class MainMarketAgent:
                     only_save_passed=only_save_passed,
                 )
                 self.last_scan_run_id = scan_run_id
+                try:
+                    from .alerts import send_push_alert
+
+                    passes = [s["ticker"] for s in evaluated if s.get("strategy_status") == "PASS"]
+                    ignitions = [s["ticker"] for s in evaluated if s.get("ignition_status") == "IGNITION"]
+                    if passes or ignitions:
+                        send_push_alert(
+                            "EarningsEdge Live Scan Signal",
+                            f"PASS ({len(passes)}): {', '.join(passes[:8]) or 'None'}\nIGNITION +20% ({len(ignitions)}): {', '.join(ignitions[:8]) or 'None'}",
+                        )
+                except Exception:
+                    pass
 
             if refresh_outcomes:
                 self.state = "UPDATING_OUTCOMES"

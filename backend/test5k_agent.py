@@ -22,6 +22,7 @@ import pandas as pd
 import yfinance as yf
 
 from .agent import _market_session_label, main_agent
+from .alerts import send_push_alert
 from .database import (
     close_test5k_trade,
     get_settings,
@@ -272,14 +273,18 @@ class Test5KAgent:
         self.last_error: Optional[str] = None
 
     def sync_open_positions(self) -> Dict[str, Any]:
-        """Update live mark-to-market P&L and settle any real-market TP (+3R) or SL (-1R) hits."""
+        """Update live mark-to-market, track MFE/MAE, enforce smart BE/trailing stops, and settle exits."""
         open_trades = list_test5k_trades(status="OPEN", limit=100)
         tp_hits = 0
         sl_hits = 0
+        be_armed_count = 0
         updated = 0
 
         if not open_trades:
-            return {"checked": 0, "updated": 0, "tp_hits": 0, "sl_hits": 0}
+            return {"checked": 0, "updated": 0, "tp_hits": 0, "sl_hits": 0, "be_armed": 0}
+
+        acc = get_test5k_account()
+        exit_profile = (acc.get("exit_profile") or "BREAKEVEN_1_5R").upper()
 
         def _check_one(tr: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[float], List[Dict[str, Any]]]:
             px, bars = _fetch_real_bars_since(tr["ticker"], tr["opened_at"])
@@ -289,38 +294,104 @@ class Test5KAgent:
             futs = [ex.submit(_check_one, tr) for tr in open_trades]
             for fut in as_completed(futs):
                 tr, latest_close, bars = fut.result()
-                sl = float(tr["stop_loss"])
+                entry = float(tr["entry_price"])
+                eff_sl = float(tr["stop_loss"])
                 tp = float(tr["take_profit"])
+                shares = max(1e-6, float(tr.get("shares") or 1.0))
+                init_r = float(tr.get("risk_amount") or 0.0) / shares
+                if init_r < 0.01:
+                    init_r = max(0.01, abs(entry - eff_sl))
                 side = (tr.get("side") or "LONG").upper()
+                role = (tr.get("trader_role") or "AGENT").upper()
+                be_armed = int(tr.get("breakeven_armed") or 0)
+
+                hi_px = max(entry, float(tr.get("highest_price") or entry))
+                lo_px = min(entry, float(tr.get("lowest_price") or entry))
+                if latest_close and latest_close > 0:
+                    hi_px = max(hi_px, latest_close)
+                    lo_px = min(lo_px, latest_close)
+
                 closed = False
                 for b in bars:
-                    sl_hit = (b["high"] >= sl) if side == "SHORT" else (b["low"] <= sl)
+                    hi_px = max(hi_px, float(b["high"]))
+                    lo_px = min(lo_px, float(b["low"]))
+                    fav_price = (hi_px - entry) if side == "LONG" else (entry - lo_px)
+                    adv_price = (entry - lo_px) if side == "LONG" else (hi_px - entry)
+                    mfe_r = round(fav_price / init_r, 2)
+                    mae_r = round(adv_price / init_r, 2)
+                    mfe_pct = round((fav_price / entry) * 100.0, 2) if entry > 0 else 0.0
+                    mae_pct = round((adv_price / entry) * 100.0, 2) if entry > 0 else 0.0
+
+                    sl_hit = (b["high"] >= eff_sl) if side == "SHORT" else (b["low"] <= eff_sl)
                     tp_hit = (b["low"] <= tp) if side == "SHORT" else (b["high"] >= tp)
                     if sl_hit:
-                        close_test5k_trade(
+                        is_protected_profit = (side == "LONG" and eff_sl >= entry) or (side == "SHORT" and eff_sl <= entry)
+                        out_status = "CLOSED_TP" if (is_protected_profit and eff_sl != float(tr["stop_loss"])) else "CLOSED_SL"
+                        close_res = close_test5k_trade(
                             tr["id"],
-                            exit_price=sl,
-                            status="CLOSED_SL",
-                            exit_reason=f"Real Market {'High' if side == 'SHORT' else 'Low'} (${(b['high'] if side == 'SHORT' else b['low']):.2f}) triggered -1R SL at {b['time']}",
+                            exit_price=eff_sl,
+                            status=out_status,
+                            exit_reason=f"Real Market {'Trailing/BE Lock' if out_status == 'CLOSED_TP' else '-1R SL'} @ ${eff_sl:.2f} (Bar {b['time']})",
                         )
-                        sl_hits += 1
+                        if out_status == "CLOSED_TP":
+                            tp_hits += 1
+                        else:
+                            sl_hits += 1
+                        if role == "AGENT" and close_res:
+                            send_push_alert(
+                                f"$10K Bot Closed {tr['ticker']} ({out_status})",
+                                f"Exit ${eff_sl:.2f} | P&L ${close_res.get('realized_pnl', 0):+.2f} | MFE {mfe_r}R",
+                            )
                         closed = True
                         break
                     if tp_hit:
-                        close_test5k_trade(
+                        close_res = close_test5k_trade(
                             tr["id"],
                             exit_price=tp,
                             status="CLOSED_TP",
                             exit_reason=f"Real Market {'Low' if side == 'SHORT' else 'High'} (${(b['low'] if side == 'SHORT' else b['high']):.2f}) hit +3R TP at {b['time']}",
                         )
                         tp_hits += 1
+                        if role == "AGENT" and close_res:
+                            send_push_alert(
+                                f"$10K Bot Hit +3R Target: {tr['ticker']}",
+                                f"TP ${tp:.2f} | Profit +${close_res.get('realized_pnl', 0):.2f} ({close_res.get('r_multiple', 3)}R)",
+                            )
                         closed = True
                         break
+
+                    # Smart Stop Progression (AGENT trades obey selected exit_profile)
+                    if role == "AGENT" and exit_profile in ("BREAKEVEN_1_5R", "TRAILING_2R"):
+                        bar_fav = (float(b["high"]) - entry) if side == "LONG" else (entry - float(b["low"]))
+                        bar_r = bar_fav / init_r
+                        if bar_r >= 1.5 and not be_armed:
+                            eff_sl = round(entry, 2)
+                            be_armed = 1
+                            be_armed_count += 1
+                        if exit_profile == "TRAILING_2R" and bar_r >= 2.0:
+                            if side == "LONG":
+                                eff_sl = round(max(eff_sl, float(b["high"]) - init_r), 2)
+                            else:
+                                eff_sl = round(min(eff_sl, float(b["low"]) + init_r), 2)
+
                 if not closed and latest_close is not None and latest_close > 0:
-                    update_open_test5k_mark_to_market(tr["id"], latest_close)
+                    fav_price = max(0.0, (hi_px - entry) if side == "LONG" else (entry - lo_px))
+                    adv_price = max(0.0, (entry - lo_px) if side == "LONG" else (hi_px - entry))
+                    update_open_test5k_mark_to_market(
+                        tr["id"],
+                        latest_close,
+                        highest_price=round(hi_px, 2),
+                        lowest_price=round(lo_px, 2),
+                        mfe_r=round(fav_price / init_r, 2),
+                        mae_r=round(adv_price / init_r, 2),
+                        mfe_pct=round((fav_price / entry) * 100.0, 2) if entry > 0 else 0.0,
+                        mae_pct=round((adv_price / entry) * 100.0, 2) if entry > 0 else 0.0,
+                        new_stop_loss=eff_sl if role == "AGENT" else None,
+                        breakeven_armed=be_armed if role == "AGENT" else None,
+                    )
                     updated += 1
 
-        return {"checked": len(open_trades), "updated": updated, "tp_hits": tp_hits, "sl_hits": sl_hits}
+        return {"checked": len(open_trades), "updated": updated, "tp_hits": tp_hits, "sl_hits": sl_hits, "be_armed": be_armed_count}
 
     def execute_symbol_demo(
         self,
@@ -562,8 +633,13 @@ class Test5KAgent:
 
             now_str = datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S EST")
             update_test5k_account(last_cycle_at=now_str)
+            if opened_new:
+                send_push_alert(
+                    f"$10K Bot Opened {len(opened_new)} New Trade(s)",
+                    ", ".join(f"{t['ticker']} @ ${t['entry_price']} ({t['strategy_name']})" for t in opened_new),
+                )
             self.last_action_summary = (
-                f"Synced {sync_res['checked']} open · +{sync_res['tp_hits']} TP / -{sync_res['sl_hits']} SL · Opened {len(opened_new)} unique-company trades"
+                f"Synced {sync_res['checked']} open · +{sync_res['tp_hits']} TP / -{sync_res['sl_hits']} SL · BE Locked {sync_res.get('be_armed', 0)} · Opened {len(opened_new)}"
             )
             self.state = "READY"
             gc.collect()
@@ -849,12 +925,21 @@ class Test5KAgent:
             if tr["status"] != "OPEN" and tr.get("r_multiple") is not None:
                 return float(tr["r_multiple"])
             entry_p = float(tr["entry_price"])
-            sl_p = float(tr["stop_loss"])
+            shares_v = max(1e-6, float(tr.get("shares") or 1.0))
+            risk_ps = float(tr.get("risk_amount") or 0.0) / shares_v
+            if risk_ps < 0.01:
+                sl_p = float(tr["stop_loss"])
+                side = (tr.get("side") or "LONG").upper()
+                risk_ps = max(0.01, (sl_p - entry_p) if side == "SHORT" else (entry_p - sl_p))
             side = (tr.get("side") or "LONG").upper()
-            risk_ps = max(0.01, (sl_p - entry_p) if side == "SHORT" else (entry_p - sl_p))
             cur_p = float(tr.get("current_price") or entry_p)
             raw_delta = (entry_p - cur_p) if side == "SHORT" else (cur_p - entry_p)
             return round(raw_delta / risk_ps, 2)
+
+        mfe_vals = [float(t["mfe_r"]) for t in cohort_trades if t.get("mfe_r") is not None]
+        mae_vals = [float(t["mae_r"]) for t in cohort_trades if t.get("mae_r") is not None]
+        win_mfe_vals = [float(t["mfe_r"]) for t in win_trades if t.get("mfe_r") is not None]
+        be_protected_count = sum(1 for t in cohort_trades if int(t.get("breakeven_armed") or 0) == 1)
 
         r_vals = [_trade_r(t) for t in cohort_trades]
         avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else 0.0
@@ -947,6 +1032,10 @@ class Test5KAgent:
             "largest_loss_usd": largest_loss_usd,
             "max_drawdown_usd": max_dd_usd,
             "max_drawdown_pct": max_dd_pct,
+            "avg_mfe_r": round(sum(mfe_vals) / len(mfe_vals), 2) if mfe_vals else None,
+            "avg_mae_r": round(sum(mae_vals) / len(mae_vals), 2) if mae_vals else None,
+            "win_avg_mfe_r": round(sum(win_mfe_vals) / len(win_mfe_vals), 2) if win_mfe_vals else None,
+            "be_protected_count": be_protected_count,
             "best_strategy": best_strat,
             "grade_breakdown": self._bucket_breakdown(cohort_trades, "execution_grade"),
             "emotion_breakdown": self._bucket_breakdown(cohort_trades, "emotion_tag"),
@@ -1065,6 +1154,256 @@ class Test5KAgent:
             running_eq += b["realized_pnl"]
         return monthly_rows
 
+    def enrich_history_with_trades(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Tag every archived History DB scan setup with whether Bot/User/Macro traded it or skipped it."""
+        all_trades = self._enrich_t1_fields(list_test5k_trades(limit=5000))
+        by_ticker: Dict[str, List[Dict[str, Any]]] = {}
+        for t in all_trades:
+            sym = str(t.get("ticker") or "").upper()
+            if sym:
+                by_ticker.setdefault(sym, []).append(t)
+
+        role_labels = {"AGENT": "$10K BOT", "USER": "YOU", "SUGGESTED": "MACRO AGENT"}
+        out: List[Dict[str, Any]] = []
+        for r in records:
+            sym = str(r.get("ticker") or "").upper()
+            cand_trades = by_ticker.get(sym, [])
+
+            # Prefer trades opened within +-21 days of scan/earnings date, else all trades on ticker
+            scan_d = str(r.get("scan_date") or "")[:10]
+            earn_d = str(r.get("earnings_date") or "")[:10]
+            near_trades: List[Dict[str, Any]] = []
+            for t in cand_trades:
+                op_d = str(t.get("opened_at") or "")[:10]
+                try:
+                    d_op = datetime.strptime(op_d, "%Y-%m-%d").date()
+                    d_ref = datetime.strptime(earn_d or scan_d, "%Y-%m-%d").date()
+                    if abs((d_op - d_ref).days) <= 25:
+                        near_trades.append(t)
+                except Exception:
+                    near_trades.append(t)
+            matched = near_trades if near_trades else cand_trades
+
+            manual_taken = bool(r.get("user_taken"))
+            was_traded = bool(matched) or manual_taken
+            roles_seen = []
+            matched_summary = []
+            trade_pnl = 0.0
+            has_pnl = False
+            for m in matched:
+                rl = role_labels.get((m.get("trader_role") or "AGENT").upper(), "BOT")
+                if rl not in roles_seen:
+                    roles_seen.append(rl)
+                pnl_val = float(m.get("unrealized_pnl") or 0.0) if m.get("status") == "OPEN" else float(m.get("realized_pnl") or 0.0)
+                trade_pnl += pnl_val
+                has_pnl = True
+                matched_summary.append({
+                    "id": m.get("id"),
+                    "role": (m.get("trader_role") or "AGENT").upper(),
+                    "role_label": rl,
+                    "strategy_name": m.get("strategy_name"),
+                    "status": m.get("status"),
+                    "entry_price": m.get("entry_price"),
+                    "exit_price": m.get("exit_price") or m.get("current_price"),
+                    "pnl_usd": round(pnl_val, 2),
+                    "return_pct": m.get("return_pct"),
+                    "r_multiple": m.get("r_multiple"),
+                    "opened_at": m.get("opened_at"),
+                })
+
+            if manual_taken and "YOU" not in roles_seen:
+                roles_seen.append("YOU (Log)")
+                if r.get("user_entry_price") and r.get("user_exit_price"):
+                    man_ret = ((float(r["user_exit_price"]) - float(r["user_entry_price"])) / float(r["user_entry_price"])) * 100.0
+                    has_pnl = True
+                    # Do not mix % into $, leave trade_pnl None unless bot/journal dollar amount exists
+                    if not matched:
+                        trade_pnl = 0.0
+
+            st_lbl = (r.get("strategy_status") or "").upper()
+            if was_traded:
+                skip_reason = f"Traded by {', '.join(roles_seen)}"
+            elif st_lbl != "PASS":
+                skip_reason = f"Skipped — {st_lbl or 'FAIL'} (missed filter rules)"
+            else:
+                skip_reason = "Not Traded — PASS setup skipped (10-slot limit / 1-per-co / session)"
+
+            out.append({
+                **r,
+                "was_traded": was_traded,
+                "traded_by": roles_seen if was_traded else ["NOT TRADED"],
+                "matched_trades": matched_summary,
+                "trade_pnl_usd": round(trade_pnl, 2) if (matched and has_pnl) else None,
+                "skip_reason": skip_reason,
+            })
+        return out
+
+    def build_monthly_strategy_report(self, month: Optional[str] = None, history_records: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Compile end-of-month auto-investing report showing winning strategies, earnings, & traded vs skipped proof."""
+        from .database import query_history
+
+        all_trades = self._enrich_t1_fields(list_test5k_trades(limit=5000))
+        records = history_records if history_records is not None else self.enrich_history_with_trades(query_history(limit=5000))
+        current_ym = ny_today().strftime("%Y-%m")
+
+        def _ym_of_trade(t: Dict[str, Any]) -> str:
+            ts = (t.get("opened_at") if t.get("status") == "OPEN" else (t.get("closed_at") or t.get("opened_at"))) or ""
+            return ts[:7] if len(ts) >= 7 and ts[4] == "-" else current_ym
+
+        def _ym_of_rec(r: Dict[str, Any]) -> str:
+            ts = str(r.get("earnings_date") or r.get("scan_date") or "")
+            return ts[:7] if len(ts) >= 7 and ts[4] == "-" else current_ym
+
+        months_set = {current_ym}
+        for t in all_trades:
+            months_set.add(_ym_of_trade(t))
+        for r in records:
+            months_set.add(_ym_of_rec(r))
+        available_months = sorted(months_set, reverse=True)
+
+        sel_month = (month or current_ym).strip().upper()
+        if sel_month != "ALL":
+            sel_month = month.strip() if month else current_ym
+            if sel_month not in months_set and available_months:
+                sel_month = available_months[0]
+
+        filt_trades = all_trades if sel_month == "ALL" else [t for t in all_trades if _ym_of_trade(t) == sel_month]
+        filt_records = records if sel_month == "ALL" else [r for r in records if _ym_of_rec(r) == sel_month]
+
+        # Strategy Leaderboard across selected month's trades
+        strat_groups: Dict[str, List[Dict[str, Any]]] = {}
+        for t in filt_trades:
+            role = (t.get("trader_role") or "AGENT").upper()
+            sname = t.get("strategy_name") or "Other"
+            if role == "USER":
+                sname = f"Your Trades ({sname})"
+            strat_groups.setdefault(sname, []).append(t)
+
+        leaderboard: List[Dict[str, Any]] = []
+        for sname, items in strat_groups.items():
+            closed = [t for t in items if t["status"] != "OPEN"]
+            open_it = [t for t in items if t["status"] == "OPEN"]
+            realized = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed), 2)
+            unreal = round(sum(float(t.get("unrealized_pnl") or 0.0) for t in open_it), 2)
+            net_pnl = round(realized + unreal, 2)
+            alloc_sum = round(sum(float(t.get("allocated_capital") or 0.0) for t in items), 2)
+            wins = sum(1 for t in closed if float(t.get("realized_pnl") or 0.0) > 0)
+            losses = len(closed) - wins
+            wr = round((wins / len(closed)) * 100.0, 1) if closed else None
+            gw = sum(float(t.get("realized_pnl") or 0.0) for t in closed if float(t.get("realized_pnl") or 0.0) > 0)
+            gl = abs(sum(float(t.get("realized_pnl") or 0.0) for t in closed if float(t.get("realized_pnl") or 0.0) <= 0))
+            pf = round(gw / gl, 2) if gl > 0 else (round(gw, 2) if gw > 0 else None)
+            mfe_vals = [float(t["mfe_r"]) for t in items if t.get("mfe_r") is not None]
+            best_t = max(items, key=lambda t: float(t.get("unrealized_pnl") or 0.0) if t["status"] == "OPEN" else float(t.get("realized_pnl") or 0.0))
+            best_t_pnl = round(float(best_t.get("unrealized_pnl") or 0.0) if best_t["status"] == "OPEN" else float(best_t.get("realized_pnl") or 0.0), 2)
+
+            verdict = "Building Data"
+            if len(items) >= 1:
+                if net_pnl > 0 and (pf is None or pf >= 1.5):
+                    verdict = "Strong Edge"
+                elif net_pnl > 0:
+                    verdict = "Profitable"
+                elif net_pnl < 0:
+                    verdict = "Needs Review"
+
+            leaderboard.append({
+                "strategy_name": sname,
+                "trades_count": len(items),
+                "open_count": len(open_it),
+                "closed_count": len(closed),
+                "wins": wins,
+                "losses": losses,
+                "win_rate_pct": wr,
+                "realized_pnl": realized,
+                "unrealized_pnl": unreal,
+                "total_pnl": net_pnl,
+                "allocated_capital": alloc_sum,
+                "return_on_allocated_pct": round((net_pnl / alloc_sum) * 100.0, 2) if alloc_sum > 0 else 0.0,
+                "profit_factor": pf,
+                "avg_mfe_r": round(sum(mfe_vals) / len(mfe_vals), 2) if mfe_vals else None,
+                "best_ticker": best_t.get("ticker"),
+                "best_ticker_pnl": best_t_pnl,
+                "verdict": verdict,
+            })
+
+        leaderboard.sort(key=lambda x: (x["total_pnl"], x["trades_count"]), reverse=True)
+        top_winner = leaderboard[0] if leaderboard else None
+
+        # Traded vs Skipped Setup Audit across History DB
+        traded_recs = [r for r in filt_records if r.get("was_traded")]
+        untraded_recs = [r for r in filt_records if not r.get("was_traded")]
+        untraded_pass = [r for r in untraded_recs if r.get("strategy_status") == "PASS"]
+        untraded_eval = [r for r in untraded_pass if r.get("pre_earnings_return_pct") is not None]
+        untraded_wins = sum(1 for r in untraded_eval if float(r["pre_earnings_return_pct"]) > 0)
+        untraded_avg_ret = round(sum(float(r["pre_earnings_return_pct"]) for r in untraded_eval) / len(untraded_eval), 2) if untraded_eval else None
+
+        agent_m = [t for t in filt_trades if (t.get("trader_role") or "AGENT").upper() == "AGENT"]
+        user_m = [t for t in filt_trades if (t.get("trader_role") or "AGENT").upper() == "USER"]
+        sugg_m = [t for t in filt_trades if (t.get("trader_role") or "AGENT").upper() == "SUGGESTED"]
+        pnl_sum = lambda arr: round(sum(float(t.get("unrealized_pnl") or 0.0) if t["status"] == "OPEN" else float(t.get("realized_pnl") or 0.0) for t in arr), 2)
+
+        bot_pnl = pnl_sum(agent_m)
+        user_pnl = pnl_sum(user_m)
+        sugg_pnl = pnl_sum(sugg_m)
+        total_month_pnl = round(bot_pnl + user_pnl, 2)
+        acc = get_test5k_account()
+        start_bal = float(acc.get("starting_balance") or 10000.0)
+        bot_growth_pct = round((bot_pnl / start_bal) * 100.0, 2) if start_bal > 0 else 0.0
+
+        # Month-by-month progress timeline (for end-of-month trust tracking across the whole year)
+        timeline: List[Dict[str, Any]] = []
+        for ym in sorted(available_months):
+            m_trades = [t for t in all_trades if _ym_of_trade(t) == ym]
+            m_agent = [t for t in m_trades if (t.get("trader_role") or "AGENT").upper() == "AGENT"]
+            m_user = [t for t in m_trades if (t.get("trader_role") or "AGENT").upper() == "USER"]
+            m_closed = [t for t in m_agent if t["status"] != "OPEN"]
+            m_wins = sum(1 for t in m_closed if float(t.get("realized_pnl") or 0.0) > 0)
+            by_s: Dict[str, float] = {}
+            for t in m_agent:
+                sn = t.get("strategy_name") or "Auto"
+                pv = float(t.get("unrealized_pnl") or 0.0) if t["status"] == "OPEN" else float(t.get("realized_pnl") or 0.0)
+                by_s[sn] = round(by_s.get(sn, 0.0) + pv, 2)
+            top_s_name, top_s_val = max(by_s.items(), key=lambda kv: kv[1]) if by_s else ("None Yet", 0.0)
+            try:
+                ym_lbl = datetime.strptime(ym + "-01", "%Y-%m-%d").strftime("%b %Y")
+            except Exception:
+                ym_lbl = ym
+            timeline.append({
+                "month": ym,
+                "label": ym_lbl,
+                "bot_trades": len(m_agent),
+                "user_trades": len(m_user),
+                "bot_pnl": pnl_sum(m_agent),
+                "user_pnl": pnl_sum(m_user),
+                "bot_growth_pct": round((pnl_sum(m_agent) / start_bal) * 100.0, 2) if start_bal > 0 else 0.0,
+                "bot_win_rate": round((m_wins / len(m_closed)) * 100.0, 1) if m_closed else None,
+                "top_strategy": top_s_name,
+                "top_strategy_pnl": top_s_val,
+            })
+
+        return {
+            "selected_month": sel_month,
+            "available_months": available_months,
+            "headline": {
+                "top_strategy": top_winner["strategy_name"] if top_winner else "No Trades Yet",
+                "top_strategy_pnl": top_winner["total_pnl"] if top_winner else 0.0,
+                "bot_pnl": bot_pnl,
+                "bot_growth_pct": bot_growth_pct,
+                "user_pnl": user_pnl,
+                "suggested_pnl": sugg_pnl,
+                "combined_pnl": total_month_pnl,
+                "total_trades": len(filt_trades),
+                "total_setups_archived": len(filt_records),
+                "traded_setups": len(traded_recs),
+                "untraded_setups": len(untraded_recs),
+                "untraded_pass_setups": len(untraded_pass),
+                "untraded_pass_avg_pre_pct": untraded_avg_ret,
+                "untraded_pass_win_rate": round((untraded_wins / len(untraded_eval)) * 100.0, 1) if untraded_eval else None,
+            },
+            "strategy_leaderboard": leaderboard,
+            "monthly_timeline": timeline,
+        }
+
     def get_dashboard_payload(self) -> Dict[str, Any]:
         """Build complete Test 5K Agent account KPIs, strategy analytics, monthly growth, and ledger."""
         acc = get_test5k_account()
@@ -1120,6 +1459,7 @@ class Test5KAgent:
                 "autonomous": True,
                 "hold_rule": "T+1",
                 "rr_ratio": "3:1",
+                "exit_profile": acc.get("exit_profile") or "BREAKEVEN_1_5R",
                 "market_open": m_info["is_open"],
                 "market_session": m_info["session"],
                 "next_market_open": m_info["next_open"],

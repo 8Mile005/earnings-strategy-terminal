@@ -772,6 +772,10 @@ class RecommendationAgent:
                         logger.debug("Long suggest analysis failed (%s): %s", futs[fut], exc)
             gc.collect()
 
+        macro_score = float(macro_env.get("macro_score") or 50.0)
+        is_risk_off = (macro_env.get("regime") == "Defensive Risk-Off") or (macro_score < 42.0)
+        min_long_score = 72.0 if is_risk_off else 58.0
+
         # Deduplicate strictly: only 1 stock per company, and only LONG bullish/constructive setups
         seen_companies: set[str] = set()
         ranked_longs: List[Dict[str, Any]] = []
@@ -781,8 +785,13 @@ class RecommendationAgent:
                 continue
             seen_companies.add(ck)
             long_score = self._long_trade_score(item)
-            if item.get("action") == "AVOID" and long_score < 58.0:
+            if item.get("action") == "AVOID" and long_score < min_long_score:
                 continue
+            if is_risk_off:
+                acf_d = (item.get("strategies") or {}).get("acf") or {}
+                m_fit = float((item.get("macro") or {}).get("macro_fit_score") or 50.0)
+                if long_score < 70.0 and float(acf_d.get("upside_pct") or 0.0) < 12.0 and m_fit < 62.0:
+                    continue
             plan = item.get("market_plan") or item.get("trade_plan") or {}
             if not plan or (plan.get("stop_loss") or 0) >= (plan.get("entry") or 0):
                 continue
@@ -818,7 +827,8 @@ class RecommendationAgent:
             )
 
         ranked_longs.sort(key=lambda x: (x["long_score"], x.get("composite_score") or 0.0), reverse=True)
-        top_suggestions = ranked_longs[:max_picks]
+        eff_max = min(max_picks, 2) if is_risk_off else max_picks
+        top_suggestions = ranked_longs[:eff_max]
 
         newly_logged = 0
         if record_to_journal and top_suggestions:
@@ -876,6 +886,12 @@ class RecommendationAgent:
             "agent": "RecommendationAgent · Macro Long Suggester",
             "mode": "LONG_ONLY_3TO1",
             "macro_env": macro_env,
+            "macro_gate_active": is_risk_off,
+            "macro_gate_note": (
+                f"Defensive Risk-Off Capital Guard active (S&P {macro_score:.0f}/100): requiring >=70 score + strong 10-K Fair Value or defensive fit, capped at {eff_max} picks."
+                if is_risk_off
+                else "Constructive macro regime: full 5-pick long budget unlocked."
+            ),
             "suggestions": top_suggestions,
             "all_ranked_count": len(ranked_longs),
             "newly_logged_to_journal": newly_logged,

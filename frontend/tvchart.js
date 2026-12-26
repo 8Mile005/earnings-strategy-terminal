@@ -4,6 +4,7 @@
   const LS_IND_KEY = "ee_tvp_indicators_v2";
   const LS_CFG_KEY = "ee_tvp_chart_settings_v2";
   const LS_DRAW_PREFIX = "ee_tvp_drawings_v2_";
+  const LS_ALERTS_KEY = "ee_tvp_alerts_v1";
 
   const DEFAULT_CHART_SETTINGS = {
     upColor: "#30d158",
@@ -49,6 +50,7 @@
     timeframe: "1d",
     style: "candles",
     showEarnings: true,
+    showTrades: false,
     showPlanLines: false,
     showDrawings: true,
     side: "LONG",
@@ -57,6 +59,18 @@
     pendingPt: null,
     selectedDrawIdx: -1,
     drawings: [],
+    redoStack: [],
+    alerts: loadStoredJson(LS_ALERTS_KEY, null) || [],
+    alertLines: [],
+    journalTradesCache: [],
+    replay: { active: false, pickMode: false, idx: -1, playing: false, timer: null, speed: 450 },
+    layoutMode: "1x1",
+    splitCharts: [],
+    splitConfigs: [
+      { symbol: "SPY", timeframe: "1d" },
+      { symbol: "AAPL", timeframe: "15m" },
+      { symbol: "AAPL", timeframe: "1h" },
+    ],
     drawStyle: { color: "#3b9eff", lineWidth: 2, lineStyle: "solid", magnet: false },
     activeIndicators: loadStoredJson(LS_IND_KEY, null) || makeDefaultIndicators(),
     chartSettings: { ...DEFAULT_CHART_SETTINGS, ...(loadStoredJson(LS_CFG_KEY, {}) || {}) },
@@ -250,6 +264,56 @@
     ctx.clearRect(0, 0, w, h);
 
     if (!tvState.showDrawings || !tvState.mainChart || !tvState.priceSeries) return;
+
+    // Volume Profile Horizontal Institutional Histogram + POC on right edge
+    const vpInd = tvState.activeIndicators.find((i) => i.type === "vp" && i.visible !== false);
+    if (vpInd && window.TVIndicators && tvState.data?.candles?.length) {
+      const candlesSrc = tvState.replay.active && tvState.replay.idx >= 0
+        ? tvState.data.candles.slice(0, tvState.replay.idx + 1)
+        : tvState.data.candles;
+      const volSrc = tvState.replay.active && tvState.replay.idx >= 0
+        ? tvState.data.volume.slice(0, tvState.replay.idx + 1)
+        : tvState.data.volume;
+      const vr = tvState.mainChart.timeScale().getVisibleLogicalRange();
+      const sI = vr ? Math.max(0, Math.floor(vr.from)) : 0;
+      const eI = vr ? Math.min(candlesSrc.length, Math.ceil(vr.to) + 1) : candlesSrc.length;
+      const subCandles = candlesSrc.slice(sI, eI);
+      const subVol = volSrc.slice(sI, eI);
+      const vpRes = window.TVIndicators.computeSeries("vp", vpInd.params, subCandles.length >= 3 ? subCandles : candlesSrc, subVol.length >= 3 ? subVol : volSrc);
+      if (vpRes?.buckets?.length) {
+        const rightEdge = Math.max(120, w - 64);
+        const maxBarW = Math.min(130, w * 0.16);
+        const barColor = vpInd.style?.color || "#0a84ff";
+        const pocColor = vpInd.style?.color2 || "#ffd60a";
+        ctx.save();
+        vpRes.buckets.forEach((b) => {
+          const yTop = tvState.priceSeries.priceToCoordinate(b.high);
+          const yBot = tvState.priceSeries.priceToCoordinate(b.low);
+          if (yTop === null || yBot === null) return;
+          const bh = Math.max(2, Math.abs(yBot - yTop) - 1);
+          const bw = Math.max(2, b.ratio * maxBarW);
+          ctx.fillStyle = b.isPoc ? hexToRgba(pocColor, 0.48) : hexToRgba(barColor, 0.28);
+          ctx.fillRect(rightEdge - bw, Math.min(yTop, yBot), bw, bh);
+        });
+        if (vpInd.params?.showPOC !== false && vpRes.pocPrice) {
+          const yPoc = tvState.priceSeries.priceToCoordinate(vpRes.pocPrice);
+          if (yPoc !== null) {
+            ctx.strokeStyle = pocColor;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(0, yPoc);
+            ctx.lineTo(rightEdge, yPoc);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = pocColor;
+            ctx.font = "700 10px SF Mono, monospace";
+            ctx.fillText(`POC $${vpRes.pocPrice.toFixed(2)}`, rightEdge - 95, yPoc - 4);
+          }
+        }
+        ctx.restore();
+      }
+    }
 
     tvState.drawings.forEach((d, idx) => {
       const col = d.color || "#3b9eff";
@@ -507,6 +571,19 @@
     }
 
     canvas.addEventListener("click", (e) => {
+      if (tvState.replay.pickMode && tvState.data?.candles?.length) {
+        const pt = getCanvasMetrics(e.clientX, e.clientY);
+        if (pt) {
+          const clamped = Math.max(15, Math.min(tvState.data.candles.length - 1, Math.round(pt.logical)));
+          tvState.replay.idx = clamped;
+          tvState.replay.pickMode = false;
+          document.getElementById("tvpDrawCanvas")?.classList.remove("drawing-active");
+          document.getElementById("tvpDrawStatus")?.classList.add("hidden");
+          updateReplayUi();
+          renderTerminalCharts();
+        }
+        return;
+      }
       if (tvState.tool === "cursor") return;
       const pt = getCanvasMetrics(e.clientX, e.clientY);
       if (!pt) return;
@@ -938,6 +1015,7 @@
     tvState.compareSeriesMap = {};
     tvState.indReadouts = {};
     tvState.planLines = [];
+    tvState.alertLines = [];
     tvState.oscCharts.forEach((c) => {
       try { c.remove(); } catch (_) {}
     });
@@ -1045,8 +1123,17 @@
     });
     tvState.mainChart = mainChart;
 
+    // Support Bar Replay candle slicing cleanly
+    const effCandles = tvState.replay.active && tvState.replay.idx >= 0
+      ? d.candles.slice(0, tvState.replay.idx + 1)
+      : d.candles;
+    const effVolume = tvState.replay.active && tvState.replay.idx >= 0
+      ? (d.volume || []).slice(0, tvState.replay.idx + 1)
+      : (d.volume || []);
+    if (!effCandles.length) return;
+
     // Candle/Bar Price Series
-    const displayCandles = tvState.style === "heikin" ? TVI.computeHeikinAshi(d.candles) : d.candles;
+    const displayCandles = tvState.style === "heikin" ? TVI.computeHeikinAshi(effCandles) : effCandles;
     let pSeries;
     if (tvState.style === "bars") {
       pSeries = mainChart.addBarSeries({
@@ -1061,7 +1148,7 @@
         lineWidth: 2,
         priceLineVisible: cfg.showLastPriceLine !== false,
       });
-      pSeries.setData(d.candles.map((c) => ({ time: c.time, value: c.close })));
+      pSeries.setData(effCandles.map((c) => ({ time: c.time, value: c.close })));
     } else if (tvState.style === "area") {
       pSeries = mainChart.addAreaSeries({
         lineColor: "#3b9eff",
@@ -1070,7 +1157,7 @@
         lineWidth: 2,
         priceLineVisible: cfg.showLastPriceLine !== false,
       });
-      pSeries.setData(d.candles.map((c) => ({ time: c.time, value: c.close })));
+      pSeries.setData(effCandles.map((c) => ({ time: c.time, value: c.close })));
     } else if (tvState.style === "hollow") {
       pSeries = mainChart.addCandlestickSeries({
         upColor: "transparent",
@@ -1097,8 +1184,53 @@
     }
     tvState.priceSeries = pSeries;
 
+    // Combine Earnings Markers + Logged Journal/Bot Trade Markers
+    const maxCandleT = effCandles[effCandles.length - 1].time;
+    const allMarkers = [];
     if (tvState.showEarnings && d.markers?.length) {
-      try { pSeries.setMarkers(d.markers); } catch (_) {}
+      d.markers.forEach((m) => {
+        if (String(m.time) <= String(maxCandleT)) allMarkers.push(m);
+      });
+    }
+    if (tvState.showTrades && tvState.journalTradesCache?.length && effCandles.length) {
+      const timeArr = effCandles.map((c) => c.time);
+      const findNearestT = (isoStr) => {
+        if (!isoStr || d.is_intraday) return null;
+        const dPart = String(isoStr).slice(0, 10);
+        return timeArr.find((t) => String(t) >= dPart) || timeArr[timeArr.length - 1];
+      };
+      tvState.journalTradesCache
+        .filter((tr) => String(tr.ticker || "").toUpperCase() === d.symbol)
+        .forEach((tr) => {
+          const tEntry = findNearestT(tr.opened_at);
+          if (tEntry && String(tEntry) <= String(maxCandleT)) {
+            const roleTag = tr.trader_role === "USER" ? "YOU" : tr.trader_role === "SUGGESTED" ? "MACRO" : "BOT";
+            allMarkers.push({
+              time: tEntry,
+              position: tr.side === "SHORT" ? "aboveBar" : "belowBar",
+              color: "#38bdf8",
+              shape: tr.side === "SHORT" ? "arrowDown" : "arrowUp",
+              text: `${roleTag} BUY $${Number(tr.entry_price).toFixed(2)}`,
+            });
+          }
+          if (tr.status !== "OPEN" && tr.closed_at && tr.exit_price) {
+            const tExit = findNearestT(tr.closed_at);
+            if (tExit && String(tExit) <= String(maxCandleT)) {
+              const won = Number(tr.realized_pnl || 0) > 0;
+              allMarkers.push({
+                time: tExit,
+                position: "aboveBar",
+                color: won ? "#30d158" : "#ff453a",
+                shape: won ? "circle" : "square",
+                text: `EXIT $${Number(tr.exit_price).toFixed(2)} (${won ? "+" : ""}$${Number(tr.realized_pnl || 0).toFixed(0)})`,
+              });
+            }
+          }
+        });
+    }
+    if (allMarkers.length) {
+      allMarkers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+      try { pSeries.setMarkers(allMarkers); } catch (_) {}
     }
 
     // Comparison Symbols
@@ -1118,7 +1250,11 @@
     tvState.activeIndicators
       .filter((i) => TVI.CATALOG[i.type]?.pane === "overlay" && i.visible !== false)
       .forEach((ind) => {
-        const res = TVI.computeSeries(ind.type, ind.params, d.candles, d.volume);
+        if (ind.type === "vp") {
+          tvState.indReadouts[ind.uid] = { lastText: "Right Edge", read: () => "Vol Profile" };
+          return;
+        }
+        const res = TVI.computeSeries(ind.type, ind.params, effCandles, effVolume);
         const st = ind.style || {};
         const lw = Number(st.lineWidth || 2);
         const ls = Number(st.lineStyle || 0);
@@ -1232,10 +1368,11 @@
     });
 
     if (tvState.showPlanLines) drawPlanLinesOnChart();
+    drawAlertLinesOnChart();
 
     // Update main legend OHLCV + overlay live readouts on crosshair
     const lastC = displayCandles[displayCandles.length - 1];
-    const lastV = d.volume[d.volume.length - 1];
+    const lastV = effVolume[effVolume.length - 1];
     const updateLegend = (bar, volVal) => {
       if (!bar) return;
       const pct = bar.open ? (((bar.close - bar.open) / bar.open) * 100).toFixed(2) : "0.00";
@@ -1287,7 +1424,7 @@
           rightPriceScale: { borderColor: "rgba(255,255,255,0.08)" },
           timeScale: { visible: false },
         });
-        const res = TVI.computeSeries(ind.type, p, d.candles, d.volume);
+        const res = TVI.computeSeries(ind.type, p, effCandles, effVolume);
         const lw = Number(st.lineWidth || 2);
         const ls = Number(st.lineStyle || 0);
         let readLast = "—";
@@ -1548,8 +1685,10 @@
         }));
       }
       syncBottomScaleButtons();
+      checkAlertsOnData(d);
       renderTerminalCharts();
       renderDockPanels(d);
+      if (tvState.layoutMode !== "1x1") renderSplitPanes();
     } catch (err) {
       document.getElementById("tvpLegOhlc").textContent = `Error: ${err.message}`;
     }
@@ -1776,6 +1915,262 @@
         e.currentTarget.classList.toggle("active", tvState.showEarnings);
         renderTerminalCharts();
       });
+
+      document.getElementById("btnTvpPlotTrades")?.addEventListener("click", async (e) => {
+        tvState.showTrades = !tvState.showTrades;
+        e.currentTarget.classList.toggle("active", tvState.showTrades);
+        if (tvState.showTrades && !tvState.journalTradesCache.length) {
+          try {
+            const jj = await apiFetch("/api/joint-journal");
+            tvState.journalTradesCache = jj.trades || [];
+          } catch (_) {}
+        }
+        renderTerminalCharts();
+      });
+
+      // Bar Replay Mode
+      const stopReplayPlay = () => {
+        tvState.replay.playing = false;
+        if (tvState.replay.timer) {
+          clearInterval(tvState.replay.timer);
+          tvState.replay.timer = null;
+        }
+        const pb = document.getElementById("btnReplayPlay");
+        if (pb) pb.textContent = "▶ Play";
+      };
+      window.updateReplayUi = function () {
+        const lbl = document.getElementById("tvpReplayDateLbl");
+        if (!lbl || !tvState.data?.candles?.length) return;
+        const bar = tvState.data.candles[tvState.replay.idx];
+        lbl.textContent = bar ? `Bar ${tvState.replay.idx + 1}/${tvState.data.candles.length} (${typeof bar.time === "number" ? new Date(bar.time * 1000).toISOString().slice(0, 16).replace("T", " ") : bar.time})` : "Select start bar...";
+      };
+      document.getElementById("btnTvpReplay")?.addEventListener("click", (e) => {
+        const bar = document.getElementById("tvpReplayBar");
+        const active = !tvState.replay.active;
+        tvState.replay.active = active;
+        e.currentTarget.classList.toggle("active", active);
+        bar?.classList.toggle("hidden", !active);
+        if (active && tvState.data?.candles?.length) {
+          tvState.replay.idx = Math.max(20, Math.floor(tvState.data.candles.length * 0.65));
+          updateReplayUi();
+          renderTerminalCharts();
+        } else {
+          stopReplayPlay();
+          tvState.replay.pickMode = false;
+          renderTerminalCharts();
+        }
+      });
+      document.getElementById("btnReplayPick")?.addEventListener("click", () => {
+        if (!tvState.replay.active) return;
+        stopReplayPlay();
+        tvState.replay.pickMode = true;
+        document.getElementById("tvpDrawCanvas")?.classList.add("drawing-active");
+        const st = document.getElementById("tvpDrawStatus");
+        if (st) {
+          st.textContent = "Bar Replay: Click any candle to rewind chart to that date";
+          st.classList.remove("hidden");
+        }
+      });
+      document.getElementById("btnReplayStepFwd")?.addEventListener("click", () => {
+        if (!tvState.data?.candles?.length) return;
+        tvState.replay.idx = Math.min(tvState.data.candles.length - 1, tvState.replay.idx + 1);
+        updateReplayUi();
+        renderTerminalCharts();
+      });
+      document.getElementById("btnReplayStepBack")?.addEventListener("click", () => {
+        if (!tvState.data?.candles?.length) return;
+        tvState.replay.idx = Math.max(15, tvState.replay.idx - 1);
+        updateReplayUi();
+        renderTerminalCharts();
+      });
+      document.getElementById("btnReplayPlay")?.addEventListener("click", (e) => {
+        if (tvState.replay.playing) {
+          stopReplayPlay();
+          return;
+        }
+        tvState.replay.playing = true;
+        e.currentTarget.textContent = "⏸ Pause";
+        const spd = parseInt(document.getElementById("tvpReplaySpeed")?.value || 450, 10) || 450;
+        tvState.replay.timer = setInterval(() => {
+          if (!tvState.data?.candles?.length || tvState.replay.idx >= tvState.data.candles.length - 1) {
+            stopReplayPlay();
+            return;
+          }
+          tvState.replay.idx += 1;
+          updateReplayUi();
+          renderTerminalCharts();
+        }, spd);
+      });
+      document.getElementById("btnReplayExit")?.addEventListener("click", () => {
+        stopReplayPlay();
+        tvState.replay.active = false;
+        tvState.replay.pickMode = false;
+        document.getElementById("tvpReplayBar")?.classList.add("hidden");
+        document.getElementById("btnTvpReplay")?.classList.remove("active");
+        renderTerminalCharts();
+      });
+
+      // Price & RSI Alerts Popover
+      function renderAlertsList() {
+        const box = document.getElementById("tvpAlertsList");
+        if (!box) return;
+        const symAlerts = tvState.alerts.filter((a) => a.symbol === tvState.symbol);
+        if (!symAlerts.length) {
+          box.innerHTML = `<div class="muted" style="font-size:11.5px;">No alerts set for ${tvState.symbol}.</div>`;
+          return;
+        }
+        box.innerHTML = symAlerts
+          .map((a) => `
+            <div class="tvp-active-ind-row">
+              <div>
+                <strong style="color:${a.triggered ? "#30d158" : "#ffd60a"};">${a.cond} ${a.value}</strong>
+                <span class="muted" style="font-size:10.5px;margin-left:6px;">${a.triggered ? "TRIGGERED ✓" : "Watching"}</span>
+              </div>
+              <button type="button" class="tvp-leg-btn del" data-delalert="${a.id}">✕</button>
+            </div>`)
+          .join("");
+        box.querySelectorAll("button[data-delalert]").forEach((b) => {
+          b.addEventListener("click", () => {
+            tvState.alerts = tvState.alerts.filter((x) => x.id !== b.dataset.delalert);
+            saveStoredJson(LS_ALERTS_KEY, tvState.alerts);
+            renderAlertsList();
+            renderTerminalCharts();
+          });
+        });
+      }
+      window.drawAlertLinesOnChart = function () {
+        if (!tvState.priceSeries) return;
+        tvState.alertLines.forEach((al) => { try { tvState.priceSeries.removePriceLine(al); } catch (_) {} });
+        tvState.alertLines = [];
+        tvState.alerts
+          .filter((a) => a.symbol === tvState.symbol && (a.cond === "ABOVE" || a.cond === "BELOW"))
+          .forEach((a) => {
+            tvState.alertLines.push(
+              tvState.priceSeries.createPriceLine({
+                price: Number(a.value),
+                color: a.triggered ? "#30d158" : "#ffd60a",
+                lineWidth: 1,
+                lineStyle: window.LightweightCharts.LineStyle.Dotted,
+                axisLabelVisible: true,
+                title: `🔔 ${a.cond}`,
+              })
+            );
+          });
+      };
+      window.checkAlertsOnData = function (d) {
+        if (!d || !d.candles?.length) return;
+        const px = Number(d.live_price);
+        const rsiPts = window.TVIndicators?.computeSeries("rsi", { length: 14 }, d.candles)?.main || [];
+        const curRsi = rsiPts.length ? rsiPts[rsiPts.length - 1].value : null;
+        let changed = false;
+        tvState.alerts.forEach((a) => {
+          if (a.symbol !== d.symbol || a.triggered) return;
+          const hit =
+            (a.cond === "ABOVE" && px >= Number(a.value)) ||
+            (a.cond === "BELOW" && px <= Number(a.value)) ||
+            (a.cond === "RSI_LT" && curRsi != null && curRsi <= Number(a.value)) ||
+            (a.cond === "RSI_GT" && curRsi != null && curRsi >= Number(a.value));
+          if (hit) {
+            a.triggered = true;
+            changed = true;
+            const msg = `Alert Hit: ${d.symbol} ${a.cond} ${a.value} (Live $${px.toFixed(2)})`;
+            if (typeof showToast === "function") showToast(msg);
+            if (window.Notification && Notification.permission === "granted") {
+              new Notification("EarningsEdge Chart Alert", { body: msg });
+            }
+          }
+        });
+        if (changed) saveStoredJson(LS_ALERTS_KEY, tvState.alerts);
+      };
+      document.getElementById("btnTvpAlerts")?.addEventListener("click", () => {
+        const pop = document.getElementById("tvpAlertsPopover");
+        const opening = pop?.classList.contains("hidden");
+        pop?.classList.toggle("hidden");
+        if (opening) {
+          document.getElementById("tvpAlertVal").value = tvState.data?.live_price ? Number(tvState.data.live_price).toFixed(2) : "";
+          renderAlertsList();
+        }
+      });
+      document.getElementById("btnCloseTvpAlerts")?.addEventListener("click", () => document.getElementById("tvpAlertsPopover")?.classList.add("hidden"));
+      document.getElementById("btnAddTvpAlert")?.addEventListener("click", () => {
+        const cond = document.getElementById("tvpAlertCond").value;
+        const val = parseFloat(document.getElementById("tvpAlertVal").value);
+        if (!Number.isFinite(val)) return;
+        if (window.Notification && Notification.permission === "default") {
+          Notification.requestPermission().catch(() => {});
+        }
+        tvState.alerts.push({ id: `al_${Date.now()}`, symbol: tvState.symbol, cond, value: val, triggered: false });
+        saveStoredJson(LS_ALERTS_KEY, tvState.alerts);
+        renderAlertsList();
+        drawAlertLinesOnChart();
+      });
+
+      // Multi-Chart Split View (1x1 Single, 2-Pane Split, 4-Grid Sync)
+      window.renderSplitPanes = async function () {
+        const grid = document.getElementById("tvpSplitGrid");
+        if (!grid) return;
+        tvState.splitCharts.forEach((c) => { try { c.remove(); } catch (_) {} });
+        tvState.splitCharts = [];
+        grid.innerHTML = "";
+        if (tvState.layoutMode === "1x1") {
+          grid.classList.add("hidden");
+          return;
+        }
+        grid.classList.remove("hidden");
+        const count = tvState.layoutMode === "2h" ? 1 : 3;
+        grid.style.gridTemplateColumns = count === 1 ? "1fr" : "repeat(3, minmax(0, 1fr))";
+        for (let idx = 0; idx < count; idx++) {
+          const cfg = tvState.splitConfigs[idx] || { symbol: "SPY", timeframe: "1d" };
+          const pane = document.createElement("div");
+          pane.className = "tvp-split-pane";
+          pane.innerHTML = `
+            <div class="tvp-split-head">
+              <div style="display:flex;align-items:center;gap:5px;">
+                <input class="ctrl-input mono" value="${cfg.symbol}" data-spsym="${idx}" style="width:74px;padding:2px 6px;font-size:11px;text-transform:uppercase;" />
+                <select class="ctrl-select" data-sptf="${idx}" style="height:24px;padding:1px 4px;font-size:11px;">
+                  ${["5m", "15m", "1h", "4h", "1d", "1w"].map((tf) => `<option value="${tf}" ${cfg.timeframe === tf ? "selected" : ""}>${tf}</option>`).join("")}
+                </select>
+              </div>
+              <span class="mono muted" style="font-size:11px;" id="tvpSpPx_${idx}">Loading...</span>
+            </div>
+            <div class="tvp-split-chart" id="tvpSpBox_${idx}"></div>`;
+          grid.appendChild(pane);
+
+          const symInp = pane.querySelector(`[data-spsym="${idx}"]`);
+          const tfSel = pane.querySelector(`[data-sptf="${idx}"]`);
+          const loadSub = async () => {
+            const s = (symInp.value || "SPY").trim().toUpperCase();
+            const tf = tfSel.value || "1d";
+            tvState.splitConfigs[idx] = { symbol: s, timeframe: tf };
+            try {
+              const subD = await apiFetch(`/api/terminal/chart?symbol=${encodeURIComponent(s)}&timeframe=${encodeURIComponent(tf)}`);
+              const pxEl = document.getElementById(`tvpSpPx_${idx}`);
+              if (pxEl) pxEl.textContent = `$${Number(subD.live_price).toFixed(2)} (${subD.change_pct >= 0 ? "+" : ""}${subD.change_pct}%)`;
+              const box = document.getElementById(`tvpSpBox_${idx}`);
+              if (!box || !window.LightweightCharts) return;
+              box.innerHTML = "";
+              const sc = window.LightweightCharts.createChart(box, {
+                width: box.clientWidth || 320,
+                height: 210,
+                layout: { attributionLogo: false, background: { color: tvState.chartSettings.bgColor }, textColor: tvState.chartSettings.textColor },
+                grid: { vertLines: { color: "rgba(148,163,184,0.06)" }, horzLines: { color: "rgba(148,163,184,0.06)" } },
+                timeScale: { timeVisible: subD.is_intraday },
+              });
+              const cs = sc.addCandlestickSeries({ upColor: tvState.chartSettings.upColor, downColor: tvState.chartSettings.downColor, borderVisible: false });
+              cs.setData(subD.candles || []);
+              sc.timeScale().fitContent();
+              tvState.splitCharts.push(sc);
+            } catch (_) {}
+          };
+          symInp.addEventListener("keydown", (e) => { if (e.key === "Enter") loadSub(); });
+          tfSel.addEventListener("change", loadSub);
+          loadSub();
+        }
+      };
+      document.getElementById("tvpLayoutSelect")?.addEventListener("change", (e) => {
+        tvState.layoutMode = e.target.value || "1x1";
+        renderSplitPanes();
+      });
       document.getElementById("btnTvpPlotPlan").addEventListener("click", (e) => {
         tvState.showPlanLines = !tvState.showPlanLines;
         e.currentTarget.classList.toggle("active", tvState.showPlanLines);
@@ -1797,13 +2192,33 @@
         redrawCanvas();
       });
       document.getElementById("btnTvpUndoDraw").addEventListener("click", () => {
-        tvState.drawings.pop();
+        if (!tvState.drawings.length) return;
+        const popped = tvState.drawings.pop();
+        if (popped) tvState.redoStack.push(popped);
         tvState.selectedDrawIdx = -1;
         persistDrawings();
         syncDrawPropsBar();
         redrawCanvas();
       });
+      document.getElementById("btnTvpRedoDraw")?.addEventListener("click", () => {
+        if (!tvState.redoStack.length) return;
+        const restored = tvState.redoStack.pop();
+        if (restored) tvState.drawings.push(restored);
+        persistDrawings();
+        syncDrawPropsBar();
+        redrawCanvas();
+      });
+      document.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && document.getElementById("tab-tvchart")?.classList.contains("active")) {
+          const activeEl = document.activeElement?.tagName;
+          if (activeEl === "INPUT" || activeEl === "TEXTAREA") return;
+          e.preventDefault();
+          if (e.shiftKey) document.getElementById("btnTvpRedoDraw")?.click();
+          else document.getElementById("btnTvpUndoDraw")?.click();
+        }
+      });
       document.getElementById("btnTvpClearDraw").addEventListener("click", () => {
+        tvState.redoStack = [];
         tvState.drawings = [];
         tvState.pendingPt = null;
         tvState.selectedDrawIdx = -1;
