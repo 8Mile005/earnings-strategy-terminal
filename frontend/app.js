@@ -1680,7 +1680,7 @@ function renderCmdPaletteResults(qRaw) {
     { label: "Chart Terminal PRO (Unlimited TradingView)", tab: "tvchart", badge: "Chart" },
     { label: "History Database & Monthly Report", tab: "history", badge: "Monthly" },
     { label: "Joint Trading Journal (3 Diagrams)", tab: "journal", badge: "Journal" },
-    { label: "Test 10K Monthly Challenge Bot", tab: "test5k", badge: "$10K" },
+    { label: "Test 18K Monthly Challenge Bot ($3K × 6)", tab: "test5k", badge: "$18K" },
     { label: "Today & 1D Scanner (PASS / Ignition)", tab: "scanner", badge: "Scan" },
     { label: "2-Yr Research & Live Backtester", tab: "research", badge: "Study" },
     { label: "ACF 10-K Intrinsic Valuation", tab: "acf", badge: "10-K" },

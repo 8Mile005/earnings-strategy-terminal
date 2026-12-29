@@ -101,7 +101,7 @@
     bullish: "Bullish Ideas Lab (67)",
     analytics: "Performance Lab",
     recommendations: "Trade Rec Agent (3:1)",
-    test5k: "Test 10K Monthly Challenge",
+    test5k: "Test 18K Monthly Challenge ($3K × 6)",
     journal: "Joint Trading Journal (3 Diagrams)",
     research: "2-Yr Research & Pre-Earnings Fin",
     agent: "Autonomous Main Agent",

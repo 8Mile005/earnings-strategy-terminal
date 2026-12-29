@@ -1583,7 +1583,7 @@
                   </tr>
                 </thead>
                 <tbody id="t5kTradesBody">
-                  <tr><td colspan="14" class="empty-state">Initializing Test 5K Demo Portfolio...</td></tr>
+                  <tr><td colspan="14" class="empty-state">Initializing Test 18K Demo Portfolio...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1641,7 +1641,7 @@
                     <span class="badge badge-trader-agent">BOT · $10K CHALLENGE</span>
                     <span class="muted" id="jAgentChartStat" style="font-size:11.5px;">0 trades</span>
                   </div>
-                  <h3>Diagram 2 — Test 10K Bot Trades</h3>
+                  <h3>Diagram 2 &mdash; Test 18K Bot Trades ($3K &times; 6)</h3>
                 </div>
                 <div style="text-align:right;">
                   <strong id="jAgentChartTotal" style="font-size:17px;">+$0.00</strong>
@@ -1842,46 +1842,6 @@
           </div>
 
           <div class="journal-pro-grid" id="researchInsightsGrid" style="grid-template-columns:repeat(2,minmax(0,1fr));"></div>
-
-          <div class="card table-section" style="margin-bottom:16px;">
-            <div class="table-head-bar">
-              <div>
-                <h3>Live On-Demand 2-Year Strategy Simulator (Test Your Custom Mix-Up Rules)</h3>
-                <p class="muted" style="font-size:12px;">Enter any RSI, volume surge, stop ATR, and Risk-Reward ratio to backtest across real 2-year market candles right now.</p>
-              </div>
-              <button class="ctrl-btn-primary" id="btnRunCustomBacktest">▶ Run 2-Yr Backtest</button>
-            </div>
-            <div class="form-grid" style="padding:12px 16px;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;">
-              <label>RSI Min<input type="number" id="btRsiMin" class="ctrl-input mono" value="40" /></label>
-              <label>RSI Max<input type="number" id="btRsiMax" class="ctrl-input mono" value="68" /></label>
-              <label>Min 2d Vol Surge (x)<input type="number" id="btVolMin" step="0.05" class="ctrl-input mono" value="1.25" /></label>
-              <label>Stop Loss (ATR×)<input type="number" id="btAtrMult" step="0.2" class="ctrl-input mono" value="2.0" /></label>
-              <label>Target R:R<input type="number" id="btRrTarget" step="0.5" class="ctrl-input mono" value="3.0" /></label>
-              <label>Tickers (blank = Top 20)<input type="text" id="btSymbols" class="ctrl-input mono" placeholder="NVDA,AAPL,ANF" /></label>
-            </div>
-            <div id="btResultsBox" style="padding:0 16px 16px;display:none;">
-              <div class="kpi-row" id="btSummaryCards" style="margin-bottom:12px;"></div>
-              <div id="btEquityChart" class="journal-svg-box" style="margin-bottom:12px;min-height:170px;"></div>
-              <div class="table-scroll" style="max-height:240px;">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Ticker</th>
-                      <th>Entry Date</th>
-                      <th>Exit Date</th>
-                      <th class="num">Entry $</th>
-                      <th class="num">Exit $</th>
-                      <th class="num">Vol Surge</th>
-                      <th>Outcome</th>
-                      <th class="num">Return %</th>
-                      <th class="num">P&amp;L ($100 risk)</th>
-                    </tr>
-                  </thead>
-                  <tbody id="btTradesBody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
 
           <div class="card table-section" style="margin-bottom:16px;">
             <div class="table-head-bar">
@@ -2353,7 +2313,7 @@
     <div class="modal cmd-palette-modal">
       <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;">
         <span style="color:#60a5fa;font-weight:700;">⌘K</span>
-        <input id="cmdPaletteInput" class="ctrl-input" placeholder="Type ticker (NVDA, AAPL) or page (History, Journal, Test 10K, Chart)..." style="flex:1;background:transparent;border:none;font-size:14px;" />
+        <input id="cmdPaletteInput" class="ctrl-input" placeholder="Type ticker (NVDA, AAPL) or page (History, Journal, Test 18K, Chart)..." style="flex:1;background:transparent;border:none;font-size:14px;" />
         <button class="icon-btn-subtle" id="btnCloseCmdPalette">Esc</button>
       </div>
       <div id="cmdPaletteResults" style="padding:10px 14px;max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>
