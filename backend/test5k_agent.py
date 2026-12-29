@@ -97,21 +97,26 @@ def _size_3to1_position(
     cash_balance: float,
     equity: float,
     risk_pct_per_trade: float,
-    max_positions: int = 10,
+    max_positions: int = 18,
+    max_strategy_budget: Optional[float] = None,
+    per_trade_target: Optional[float] = None,
 ) -> Optional[Dict[str, float]]:
-    """Split equity evenly across up to 10 slots (~10% per trade) with strict 3:1 R:R."""
+    """Size a 3:1 trade within equal strategy sleeve budget ($3,000 per strategy across 6 strategies = $18K)."""
     if entry <= 0 or stop_loss <= 0 or stop_loss >= entry or cash_balance < 45.0:
         return None
     risk_per_share = round(entry - stop_loss, 4)
-    # Guarantee exact 3:1 TP distance
     exact_tp = round(entry + 3.0 * risk_per_share, 2)
     target_tp = take_profit if abs((take_profit - entry) / risk_per_share - 3.0) < 0.05 else exact_tp
 
-    slots = max(1, int(max_positions or 10))
-    slot_budget = equity / slots  # $5,000 / 10 = $500 per trade slot (10% split)
-    max_cap_usd = min(cash_balance * 0.99, slot_budget * 1.02)
+    slots = max(1, int(max_positions or 18))
+    slot_budget = float(per_trade_target) if (per_trade_target and per_trade_target > 0) else (equity / slots)
+    cap_by_cash_and_sleeve = cash_balance * 0.99
+    if max_strategy_budget is not None:
+        if max_strategy_budget < 80.0:
+            return None
+        cap_by_cash_and_sleeve = min(cap_by_cash_and_sleeve, max_strategy_budget)
+    max_cap_usd = min(cap_by_cash_and_sleeve, slot_budget * 1.02)
 
-    # Size toward the 10% slot slice (bounded smoothly by risk budget if stop is wide)
     target_risk_usd = max(20.0, equity * (risk_pct_per_trade / 100.0))
     risk_capped_usd = (target_risk_usd / risk_per_share) * entry
     target_alloc_usd = min(max_cap_usd, max(slot_budget * 0.85, risk_capped_usd))
@@ -122,8 +127,8 @@ def _size_3to1_position(
         return None
 
     alloc = round(shares * entry, 2)
-    if alloc > cash_balance:
-        shares = math.floor(((cash_balance * 0.98) / entry) * 100.0) / 100.0
+    if alloc > cap_by_cash_and_sleeve:
+        shares = math.floor(((cap_by_cash_and_sleeve * 0.98) / entry) * 100.0) / 100.0
         alloc = round(shares * entry, 2)
     if shares <= 0 or alloc < 40.0:
         return None
@@ -474,72 +479,90 @@ class Test5KAgent:
         return trade_row
 
     def _gather_candidates(self) -> List[Tuple[str, Optional[str], Dict[str, Any]]]:
-        """Collect diverse candidate trades labeled across all website strategies."""
+        """Collect quality candidates across ALL 6 equal-$3K strategy sleeves cleanly."""
         candidates: List[Tuple[str, Optional[str], Dict[str, Any]]] = []
-        seen: set[str] = set()
+        seen_per_strat: Dict[str, set[str]] = {s: set() for s in STRATEGY_NAMES}
 
-        # 1. Live Pre-Earnings PASS & Earnings Ignition (+20% Catch) tickers from MainMarketAgent
+        def _add(strat_name: str, rec: Dict[str, Any]) -> None:
+            sym = (rec.get("symbol") or "").upper()
+            if not sym or rec.get("error"):
+                return
+            if sym in seen_per_strat.setdefault(strat_name, set()):
+                return
+            plan = rec.get("market_plan") or rec.get("trade_plan")
+            if not plan or float(rec.get("live_price") or 0.0) <= 0:
+                return
+            candidates.append((strat_name, None, rec))
+            seen_per_strat[strat_name].add(sym)
+
+        # 1 & 2. Pre-Earnings PASS & Earnings Ignition (+20%) from live scanner
         try:
             settings = get_settings()
             evaluated = main_agent.get_evaluated_stocks(settings)
+            ign_added = 0
+            pass_added = 0
             for row in evaluated:
                 is_pass = row.get("strategy_status") == "PASS"
                 is_ign = row.get("ignition_status") == "IGNITION"
-                if (is_pass or is_ign) and (row.get("days_before_earnings") or 99) <= 3:
-                    sym = (row.get("ticker") or "").upper()
-                    if sym and sym not in seen:
-                        rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
-                        if not rec.get("error"):
-                            lbl = "Earnings Ignition (+20%)" if (is_ign and not is_pass) else "Pre-Earnings Strategy"
-                            candidates.append((lbl, None, rec))
-                            seen.add(sym)
-                if len(candidates) >= 5:
+                sym = (row.get("ticker") or "").upper()
+                if not sym or (row.get("days_before_earnings") or 99) > 5:
+                    continue
+                if is_ign and ign_added < 4:
+                    rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
+                    if not rec.get("error"):
+                        _add("Earnings Ignition (+20%)", rec)
+                        ign_added += 1
+                if is_pass and pass_added < 4:
+                    rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
+                    if not rec.get("error"):
+                        _add("Pre-Earnings Strategy", rec)
+                        pass_added += 1
+                if ign_added >= 4 and pass_added >= 4:
                     break
         except Exception as exc:
-            logger.debug("Test10K Pre-Earnings candidate gather note: %s", exc)
+            logger.debug("Test18K Pre-Earnings/Ignition candidate gather note: %s", exc)
 
-        # 2. Multi-Strategy, Bullish Ideas Lab, and ACF 10-K picks from RecommendationAgent cache (fast fallback if cold)
+        # 3, 4, 5. Bullish Ideas Lab, ACF 10-K Valuation, Multi-Strategy Consensus
         basket_recs = (recommendation_agent._cached_scan or {}).get("recommendations")
         if not basket_recs:
-            quick_pool = ["ABG", "GPI", "LAD", "AAPL", "META", "NVDA", "MSFT", "AMZN", "GOOGL", "LLY", "TSM", "AVGO"]
+            quick_pool = ["ABG", "GPI", "LAD", "AAPL", "META", "NVDA", "MSFT", "AMZN", "GOOGL", "LLY", "TSM", "AVGO", "COST", "UNH"]
             basket_recs = []
             for sym in quick_pool:
-                if sym in seen:
-                    continue
                 rec = recommendation_agent.analyze_symbol(sym, entry_mode="market")
                 if not rec.get("error"):
                     basket_recs.append(rec)
             recommendation_agent.start_background_scan(force_refresh=False)
 
         for rec in basket_recs:
-            sym = rec["symbol"]
-            if sym in seen:
-                continue
-            if rec.get("action") in ("STRONG BUY", "BUY") or (rec.get("composite_score") or 0) >= 54.0:
-                strat_name, _ = _classify_primary_strategy(rec)
-                candidates.append((strat_name, None, rec))
-                seen.add(sym)
+            st = rec.get("strategies") or {}
+            acf = st.get("acf") or {}
+            bull = st.get("bullish") or {}
+            if acf.get("bullish") or float(acf.get("upside_pct") or 0.0) >= 8.0 or float(acf.get("score_pct") or 0.0) >= 58.0:
+                _add("ACF 10-K Valuation", rec)
+            if bull.get("bullish") or float(bull.get("score_pct") or 0.0) >= 55.0:
+                _add("Bullish Ideas Lab", rec)
+            if int(rec.get("aligned_count") or 0) >= 2:
+                _add("Multi-Strategy Consensus", rec)
 
-        # Prioritize strategy diversity so multiple strategies get real-market benchmarks
-        by_strat: Dict[str, List[Tuple[str, Optional[str], Dict[str, Any]]]] = {}
-        for item in candidates:
-            by_strat.setdefault(item[0], []).append(item)
-        ordered: List[Tuple[str, Optional[str], Dict[str, Any]]] = []
-        round_idx = 0
-        while len(ordered) < len(candidates):
-            added = False
-            for sname in STRATEGY_NAMES:
-                lst = by_strat.get(sname, [])
-                if round_idx < len(lst):
-                    ordered.append(lst[round_idx])
-                    added = True
-            if not added:
-                break
-            round_idx += 1
-        return ordered
+        # 6. Macro Long Suggestion sleeve (always ensure candidates from Suggesting Agent!)
+        try:
+            long_cached = recommendation_agent._cached_long_scan
+            if not long_cached:
+                long_cached = recommendation_agent.suggest_long_term_trades(force_refresh=False, record_to_journal=False, max_picks=4)
+            for pick in (long_cached or {}).get("suggestions") or []:
+                _add("Macro Long Suggestion", pick)
+        except Exception as exc:
+            logger.debug("Test18K Macro Long candidate gather note: %s", exc)
+
+        # Fallback if Ignition had 0 live reporters today: pick highest-volume momentum from basket
+        if not seen_per_strat["Earnings Ignition (+20%)"]:
+            for rec in sorted(basket_recs or [], key=lambda r: float(r.get("composite_score") or 0), reverse=True)[:3]:
+                _add("Earnings Ignition (+20%)", rec)
+
+        return candidates
 
     def run_demo_cycle(self, sync_first: bool = True) -> Dict[str, Any]:
-        """Execute one autonomous Test 5K real-market cycle (sync + deploy available cash)."""
+        """Execute one autonomous $18K cycle splitting capital equally ($3,000 / strategy across 6 strategies)."""
         with self._lock:
             self._is_running = True
             self.state = "TRADING"
@@ -549,7 +572,8 @@ class Test5KAgent:
             acc = get_test5k_account()
             all_agent_trades = list_test5k_trades(trader_role="AGENT", limit=500)
             open_trades = [t for t in all_agent_trades if t["status"] == "OPEN"]
-            max_pos = int(acc.get("max_positions") or 10)
+            starting_bal = float(acc.get("starting_balance") or 18000.0)
+            max_pos = max(18, int(acc.get("max_positions") or 18))
             cash = float(acc.get("cash_balance") or 0.0)
             opened_new: List[Dict[str, Any]] = []
             m_info = _market_open_info()
@@ -559,83 +583,118 @@ class Test5KAgent:
                 update_test5k_account(last_cycle_at=now_str)
                 self.state = "WAITING_MARKET_OPEN"
                 self.last_action_summary = (
-                    f"Market {m_info['session']} · Queued to execute after {m_info['next_open']} open bell"
+                    f"Market {m_info['session']} · Equal $3K×6 sleeves ready for {m_info['next_open']}"
                 )
                 gc.collect()
                 return self.get_dashboard_payload()
 
-            if len(open_trades) < max_pos and cash >= 60.0:
+            if len(open_trades) < max_pos and cash >= 80.0:
                 open_syms = {t["ticker"] for t in open_trades}
                 traded_company_keys = {
                     normalize_company_key(t["ticker"], t.get("company_name"))
                     for t in all_agent_trades
                 }
-                candidates = self._gather_candidates()
                 unrealized = sum(float(t.get("unrealized_pnl") or 0.0) for t in open_trades)
                 allocated = sum(float(t.get("allocated_capital") or 0.0) for t in open_trades)
                 equity = cash + allocated + unrealized
 
-                for strat_name, _detail, rec in candidates:
-                    if len(open_trades) + len(opened_new) >= max_pos or cash < 60.0:
-                        break
-                    sym = rec["symbol"]
-                    cand_key = rec.get("company_key") or normalize_company_key(sym, rec.get("name"))
-                    if sym in open_syms or cand_key in traded_company_keys:
-                        continue
-                    plan = rec.get("market_plan") or rec.get("trade_plan")
-                    entry = float(rec["live_price"])
-                    sl = float(plan["stop_loss"])
-                    tp = float(plan["take_profit"])
-                    if sl >= entry:
-                        continue
-                    sized = _size_3to1_position(
-                        entry=entry,
-                        stop_loss=sl,
-                        take_profit=tp,
-                        cash_balance=cash,
-                        equity=equity,
-                        risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 1.0),
-                        max_positions=max_pos,
-                    )
-                    if not sized:
-                        continue
-                    strat_label, strat_detail = _classify_primary_strategy(rec)
-                    if strat_name == "Pre-Earnings Strategy":
-                        strat_label = "Pre-Earnings Strategy"
-                    try:
-                        created = insert_test5k_trade(
-                            {
-                                "ticker": sym,
-                                "company_name": rec.get("name") or sym,
-                                "strategy_name": strat_label,
-                                "strategy_detail": strat_detail,
-                                "action_signal": rec.get("action") or "BUY",
-                                "composite_score": rec.get("composite_score"),
-                                "entry_price": entry,
-                                "stop_loss": sl,
-                                "take_profit": sized["take_profit"],
-                                "shares": sized["shares"],
-                                "allocated_capital": sized["allocated_capital"],
-                                "risk_amount": sized["risk_amount"],
-                                "target_profit_amount": sized["target_profit_amount"],
-                                "rr_ratio": sized["rr_ratio"],
-                                "current_price": entry,
-                                "why_taken": rec.get("why_taken"),
-                                "macro_context": (rec.get("macro") or {}).get("summary"),
-                            }
-                        )
-                        opened_new.append(created)
-                        open_syms.add(sym)
-                        traded_company_keys.add(cand_key)
-                        cash = round(cash - sized["allocated_capital"], 2)
-                    except Exception as exc:
-                        logger.debug("Skipping %s insert in Test10K: %s", sym, exc)
+                # Equal budget per strategy sleeve ($18,000 / 6 = $3,000 each; compounds evenly as equity rises)
+                num_strats = len(STRATEGY_NAMES)
+                sleeve_target = round(max(equity, starting_bal) / num_strats, 2)
+                per_trade_slice = round(sleeve_target / 3.0, 2)  # ~$1,000 per trade × 3 slots = $3,000 per strategy
+                strat_open_alloc: Dict[str, float] = {s: 0.0 for s in STRATEGY_NAMES}
+                for t in open_trades:
+                    sn = t.get("strategy_name") or "Multi-Strategy Consensus"
+                    strat_open_alloc[sn] = round(strat_open_alloc.get(sn, 0.0) + float(t.get("allocated_capital") or 0.0), 2)
+
+                candidates = self._gather_candidates()
+                by_strat: Dict[str, List[Dict[str, Any]]] = {s: [] for s in STRATEGY_NAMES}
+                for sname, _det, rec in candidates:
+                    by_strat.setdefault(sname, []).append(rec)
+
+                # Iterative fair allocator: always pick whichever strategy currently has the LOWEST open allocation!
+                progressed = True
+                while progressed and len(open_trades) + len(opened_new) < max_pos and cash >= 80.0:
+                    progressed = False
+                    # Order strategies from least allocated to most allocated
+                    sorted_strats = sorted(STRATEGY_NAMES, key=lambda s: strat_open_alloc.get(s, 0.0))
+                    for strat_name in sorted_strats:
+                        if len(open_trades) + len(opened_new) >= max_pos or cash < 80.0:
+                            break
+                        cur_alloc = strat_open_alloc.get(strat_name, 0.0)
+                        room_left = round(sleeve_target - cur_alloc, 2)
+                        # Strict sleeve cap: never add cash to strategies already >= $3,000 target!
+                        if room_left < 80.0:
+                            continue
+                        pool = by_strat.get(strat_name, [])
+                        placed_for_strat = False
+                        for rec in pool:
+                            sym = rec["symbol"]
+                            cand_key = rec.get("company_key") or normalize_company_key(sym, rec.get("name"))
+                            if sym in open_syms or cand_key in traded_company_keys:
+                                continue
+                            plan = rec.get("market_plan") or rec.get("trade_plan")
+                            if not plan:
+                                continue
+                            entry = float(rec["live_price"])
+                            sl = float(plan["stop_loss"])
+                            tp = float(plan["take_profit"])
+                            if sl >= entry:
+                                continue
+                            sized = _size_3to1_position(
+                                entry=entry,
+                                stop_loss=sl,
+                                take_profit=tp,
+                                cash_balance=cash,
+                                equity=equity,
+                                risk_pct_per_trade=float(acc.get("risk_pct_per_trade") or 1.0),
+                                max_positions=max_pos,
+                                max_strategy_budget=room_left,
+                                per_trade_target=per_trade_slice,
+                            )
+                            if not sized:
+                                continue
+                            _, strat_detail = _classify_primary_strategy(rec)
+                            try:
+                                created = insert_test5k_trade(
+                                    {
+                                        "ticker": sym,
+                                        "company_name": rec.get("name") or sym,
+                                        "strategy_name": strat_name,
+                                        "strategy_detail": strat_detail,
+                                        "action_signal": rec.get("action") or "BUY",
+                                        "composite_score": rec.get("composite_score"),
+                                        "entry_price": entry,
+                                        "stop_loss": sl,
+                                        "take_profit": sized["take_profit"],
+                                        "shares": sized["shares"],
+                                        "allocated_capital": sized["allocated_capital"],
+                                        "risk_amount": sized["risk_amount"],
+                                        "target_profit_amount": sized["target_profit_amount"],
+                                        "rr_ratio": sized["rr_ratio"],
+                                        "current_price": entry,
+                                        "why_taken": rec.get("why_taken"),
+                                        "macro_context": (rec.get("macro") or {}).get("summary"),
+                                    }
+                                )
+                                opened_new.append(created)
+                                open_syms.add(sym)
+                                traded_company_keys.add(cand_key)
+                                cash = round(cash - sized["allocated_capital"], 2)
+                                strat_open_alloc[strat_name] = round(cur_alloc + sized["allocated_capital"], 2)
+                                progressed = True
+                                placed_for_strat = True
+                                break
+                            except Exception as exc:
+                                logger.debug("Skipping %s insert in Test18K: %s", sym, exc)
+                        if placed_for_strat:
+                            break  # Re-sort strategies so the lowest sleeve always stays next!
 
             now_str = datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M:%S EST")
             update_test5k_account(last_cycle_at=now_str)
             if opened_new:
                 send_push_alert(
-                    f"$10K Bot Opened {len(opened_new)} New Trade(s)",
+                    f"$18K Bot Opened {len(opened_new)} Equal-Sleeve Trade(s)",
                     ", ".join(f"{t['ticker']} @ ${t['entry_price']} ({t['strategy_name']})" for t in opened_new),
                 )
             self.last_action_summary = (
@@ -672,8 +731,8 @@ class Test5KAgent:
             exit_reason=f"Closed manually at live price (${exit_px:.2f}) under T+1",
         )
 
-    def get_strategy_breakdown(self, trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Aggregate realized & unrealized performance grouped strictly by strategy_name."""
+    def get_strategy_breakdown(self, trades: List[Dict[str, Any]], sleeve_target: float = 3000.0) -> List[Dict[str, Any]]:
+        """Aggregate realized & unrealized performance + equal $3,000 sleeve allocation per strategy."""
         groups: Dict[str, List[Dict[str, Any]]] = {name: [] for name in STRATEGY_NAMES}
         for t in trades:
             sname = t.get("strategy_name") or "Multi-Strategy Consensus"
@@ -695,6 +754,7 @@ class Test5KAgent:
             win_rate = round((len(wins) / len(closed_items)) * 100.0, 1) if closed_items else None
             r_vals = [float(x["r_multiple"]) for x in closed_items if x.get("r_multiple") is not None]
             avg_r = round(sum(r_vals) / len(r_vals), 2) if r_vals else None
+            rem_budget = round(max(0.0, sleeve_target - allocated), 2)
 
             rows.append(
                 {
@@ -709,6 +769,8 @@ class Test5KAgent:
                     "unrealized_pnl": unrealized_pnl,
                     "total_pnl": total_pnl,
                     "allocated_capital": allocated,
+                    "target_budget": round(sleeve_target, 2),
+                    "remaining_budget": rem_budget,
                     "avg_r_multiple": avg_r,
                     "profit_factor": pf,
                 }
@@ -1411,13 +1473,14 @@ class Test5KAgent:
         open_trades = [t for t in trades if t["status"] == "OPEN"]
         closed_trades = [t for t in trades if t["status"] != "OPEN"]
 
-        starting = float(acc.get("starting_balance") or 10000.0)
+        starting = float(acc.get("starting_balance") or 18000.0)
         cash = float(acc.get("cash_balance") or 0.0)
         allocated_open = round(sum(float(t.get("allocated_capital") or 0.0) for t in open_trades), 2)
         unrealized = round(sum(float(t.get("unrealized_pnl") or 0.0) for t in open_trades), 2)
         realized = round(sum(float(t.get("realized_pnl") or 0.0) for t in closed_trades), 2)
         position_value = round(allocated_open + unrealized, 2)
         equity = round(cash + position_value, 2)
+        sleeve_target = round(max(equity, starting) / max(1, len(STRATEGY_NAMES)), 2)
         total_pnl = round(equity - starting, 2)
         total_return_pct = round((total_pnl / starting) * 100.0, 2) if starting > 0 else 0.0
         open_risk = round(sum(float(t.get("risk_amount") or 0.0) for t in open_trades), 2)
@@ -1427,7 +1490,7 @@ class Test5KAgent:
         losses = sum(1 for t in closed_trades if (t.get("realized_pnl") or 0) <= 0)
         win_rate = round((wins / len(closed_trades)) * 100.0, 1) if closed_trades else None
 
-        strategy_stats = self.get_strategy_breakdown(trades)
+        strategy_stats = self.get_strategy_breakdown(trades, sleeve_target=sleeve_target)
         active_strats = [s for s in strategy_stats if s["trades_count"] > 0]
         best_strategy = active_strats[0] if active_strats else strategy_stats[0]
 
@@ -1483,7 +1546,8 @@ class Test5KAgent:
                 "total_return_pct": total_return_pct,
                 "open_risk_1r": open_risk,
                 "open_target_3r": open_target_profit,
-                "max_positions": int(acc.get("max_positions") or 10),
+                "sleeve_target_usd": sleeve_target,
+                "max_positions": int(acc.get("max_positions") or 18),
                 "risk_pct_per_trade": float(acc.get("risk_pct_per_trade") or 1.0),
                 "open_count": len(open_trades),
                 "closed_count": len(closed_trades),

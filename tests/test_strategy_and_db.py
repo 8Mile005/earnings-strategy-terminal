@@ -244,14 +244,14 @@ def test_test5k_agent_and_db(tmp_dir: Path):
         db.DATA_DIR = tmp_dir
         db.DB_PATH = tmp_dir / "test5k.db"
         db.init_db()
-        # Simulate an older $5,000 account upgrading automatically to $10,000
+        # Simulate an older $5,000 account upgrading automatically to $18,000 (+8K equal-sleeve upgrade)
         acc_old = db.reset_test5k_account(5000.0)
         assert acc_old["cash_balance"] == 5000.0
         db.init_db()
         acc = db.get_test5k_account()
-        assert acc["starting_balance"] == 10000.0
-        assert acc["cash_balance"] == 10000.0
-        assert acc["max_positions"] == 10
+        assert acc["starting_balance"] == 18000.0
+        assert acc["cash_balance"] == 18000.0
+        assert acc["max_positions"] == 18
 
         sized = _size_3to1_position(
             entry=100.0,
@@ -721,6 +721,83 @@ def test_monthly_report_mfe_alerts_and_backtester(tmp_path: Path) -> None:
             os.environ["DATABASE_URL"] = orig_url
 
 
+def test_18k_equal_3k_strategy_split(tmp_path: Path):
+    """Verify $10K -> $18K (+$8K) upgrade preserves open trades and allocates new cash only into under-$3K sleeves."""
+    import os
+    from unittest.mock import patch
+    from backend import database as db
+    from backend.test5k_agent import Test5KAgent, STRATEGY_NAMES
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    orig_db = db.DB_PATH
+    orig_dir = db.DATA_DIR
+    orig_url = os.environ.pop("DATABASE_URL", None)
+    try:
+        db.DATA_DIR = tmp_path
+        db.DB_PATH = tmp_path / "split18k.db"
+        db.init_db()
+
+        # Simulate legacy $10K account with uneven open positions already active
+        db.reset_test5k_account(10000.0, 10)
+        t_over1 = db.insert_test5k_trade({
+            "ticker": "NVDA", "company_name": "NVIDIA Corp", "strategy_name": "Pre-Earnings Strategy",
+            "entry_price": 100.0, "stop_loss": 95.0, "take_profit": 115.0,
+            "shares": 32.0, "allocated_capital": 3200.0, "risk_amount": 160.0, "target_profit_amount": 480.0,
+        })
+        t_over2 = db.insert_test5k_trade({
+            "ticker": "MSFT", "company_name": "Microsoft Corp", "strategy_name": "Multi-Strategy Consensus",
+            "entry_price": 400.0, "stop_loss": 380.0, "take_profit": 460.0,
+            "shares": 9.0, "allocated_capital": 3600.0, "risk_amount": 180.0, "target_profit_amount": 540.0,
+        })
+        acc_before = db.get_test5k_account()
+        assert acc_before["starting_balance"] == 10000.0
+        assert acc_before["cash_balance"] == 3200.0
+
+        # Upgrading DB adds +$8,000 cleanly without wiping open trades
+        db.init_db()
+        acc_after = db.get_test5k_account()
+        assert acc_after["starting_balance"] == 18000.0
+        assert acc_after["cash_balance"] == 11200.0
+        assert acc_after["max_positions"] == 18
+        open_now = db.list_test5k_trades(trader_role="AGENT", status="OPEN", limit=100)
+        assert {t["ticker"] for t in open_now} == {"NVDA", "MSFT"}
+
+        # Idempotent: calling init_db() again must NOT add another +$8K
+        db.init_db()
+        assert db.get_test5k_account()["cash_balance"] == 11200.0
+
+        agent = Test5KAgent()
+        # Mock market open & candidate pool across overfunded + underfunded strategies
+        mock_cands = [
+            ("Pre-Earnings Strategy", "PASS", {"symbol": "ORCL", "name": "Oracle", "live_price": 150.0, "composite_score": 88.0, "market_plan": {"stop_loss": 142.5, "take_profit": 172.5}}),
+            ("ACF 10-K Valuation", "ACF", {"symbol": "GOOGL", "name": "Alphabet", "live_price": 180.0, "composite_score": 82.0, "market_plan": {"stop_loss": 171.0, "take_profit": 207.0}}),
+            ("ACF 10-K Valuation", "ACF", {"symbol": "META", "name": "Meta Platforms", "live_price": 500.0, "composite_score": 80.0, "market_plan": {"stop_loss": 475.0, "take_profit": 575.0}}),
+            ("Earnings Ignition (+20%)", "IGN", {"symbol": "PLTR", "name": "Palantir", "live_price": 60.0, "composite_score": 79.0, "market_plan": {"stop_loss": 57.0, "take_profit": 69.0}}),
+            ("Macro Long Suggestion", "MACRO", {"symbol": "XOM", "name": "Exxon Mobil", "live_price": 110.0, "composite_score": 76.0, "market_plan": {"stop_loss": 104.5, "take_profit": 126.5}}),
+            ("Bullish Ideas Lab", "BULL", {"symbol": "AVGO", "name": "Broadcom", "live_price": 170.0, "composite_score": 75.0, "market_plan": {"stop_loss": 161.5, "take_profit": 195.5}}),
+        ]
+        with patch("backend.test5k_agent._market_open_info", return_value={"is_open": True, "session": "OPEN", "ny_time": "10:30 EST", "next_open": "09:30 EST"}), \
+             patch.object(agent, "_gather_candidates", return_value=mock_cands):
+            payload = agent.run_demo_cycle(sync_first=False)
+
+        assert payload["account"]["sleeve_target_usd"] == 3000.0
+        by_strat = {s["strategy_name"]: s for s in payload["strategy_stats"]}
+        assert set(by_strat.keys()) == set(STRATEGY_NAMES)
+        # Over-funded Pre-Earnings ($3,200 >= $3,000) MUST NOT take ORCL
+        new_syms = {t["ticker"] for t in payload["trades"]}
+        assert "ORCL" not in new_syms
+        assert by_strat["Pre-Earnings Strategy"]["allocated_capital"] == 3200.0
+        # Under-funded sleeves received the new capital fairly (each <= $3,000 target)
+        for sname in ("ACF 10-K Valuation", "Earnings Ignition (+20%)", "Macro Long Suggestion", "Bullish Ideas Lab"):
+            assert by_strat[sname]["allocated_capital"] > 0.0
+            assert by_strat[sname]["allocated_capital"] <= 3000.0
+    finally:
+        db.DB_PATH = orig_db
+        db.DATA_DIR = orig_dir
+        if orig_url is not None:
+            os.environ["DATABASE_URL"] = orig_url
+
+
 if __name__ == "__main__":
     import tempfile
     test_indicators_and_strategy()
@@ -733,4 +810,5 @@ if __name__ == "__main__":
         test_sqlite_history_and_analytics(Path(td))
         test_test5k_agent_and_db(Path(td))
         test_monthly_report_mfe_alerts_and_backtester(Path(td) / "sub_rep")
+        test_18k_equal_3k_strategy_split(Path(td) / "sub_18k")
     print("ALL TESTS PASSED")

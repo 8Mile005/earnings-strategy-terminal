@@ -561,7 +561,7 @@ def api_update_test5k_settings(req: Test5KSettingsRequest) -> Dict[str, Any]:
 
 @app.post("/api/test5k/reset")
 def api_reset_test5k() -> Dict[str, Any]:
-    reset_test5k_account(starting_balance=10000.0)
+    reset_test5k_account(starting_balance=18000.0, max_positions=18)
     return test5k_agent.get_dashboard_payload()
 
 

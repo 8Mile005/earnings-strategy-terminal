@@ -2618,6 +2618,7 @@ function t5kStrategyBadgeClass(sname) {
   if (sname === "Pre-Earnings Strategy") return "badge-pass";
   if (sname === "Bullish Ideas Lab") return "badge-buy";
   if (sname === "ACF 10-K Valuation") return "badge-watch";
+  if (sname === "Earnings Ignition (+20%)") return "badge-ignition";
   return "badge-strong-buy";
 }
 
@@ -2667,29 +2668,49 @@ function renderTest5kDashboard(payload) {
     ? `Market Open (${ag.ny_time || ""}) · Next scan ${ag.next_cycle_at || "5m"}`
     : `Market ${ag.market_session || "Closed"} · Next open ${ag.next_market_open || "09:30 EST"}`;
   document.getElementById("t5kStatusMeta").textContent =
-    `Test 10K Smart Bot (${ag.state || "READY"}) · 1 Stock per Company (${acc.unique_companies_count || 0} unique) · ${marketStatusTxt}`;
+    `Test 18K Smart Bot (${ag.state || "READY"}) · $${Number(acc.sleeve_target_usd || 3000).toLocaleString()}/strategy × 6 (${acc.unique_companies_count || 0} unique) · ${marketStatusTxt}`;
   document.getElementById("btnTest5kAutoToggle").textContent = `Auto-Trade: ${ag.auto_enabled ? "ON" : "OFF"}`;
   const exitSel = document.getElementById("t5kExitProfileSelect");
   if (exitSel && ag.exit_profile) exitSel.value = ag.exit_profile;
   document.getElementById("navTest5kBadge").textContent = `$${Math.round(acc.equity).toLocaleString()}`;
 
-  // Allocation totals across 3 visual buckets matching Dribbble middle card
-  const findStrat = (name) => strats.find((s) => s.strategy_name === name) || { allocated_capital: 0, trades_count: 0, total_pnl: 0 };
-  const sPre = findStrat("Pre-Earnings Strategy");
-  const sCon = findStrat("Multi-Strategy Consensus");
-  const sBull = findStrat("Bullish Ideas Lab");
-  const sAcf = findStrat("ACF 10-K Valuation");
-  const bucket1 = Math.round((sPre.allocated_capital || 0) + (sCon.allocated_capital || 0));
-  const bucket2 = Math.round(sBull.allocated_capital || 0);
-  const bucket3 = Math.round(sAcf.allocated_capital || 0);
-  const totalAlloc = Math.max(1, acc.allocated_capital || bucket1 + bucket2 + bucket3);
-  const pct2 = Math.round((bucket2 / totalAlloc) * 100);
+  // Equal 6-Strategy $3K Sleeve Allocation Cards
+  const sleeveOrder = [
+    ["Pre-Earnings Strategy", "Pre-Earnings"],
+    ["Bullish Ideas Lab", "Bullish Lab 67"],
+    ["ACF 10-K Valuation", "ACF 10-K"],
+    ["Multi-Strategy Consensus", "Consensus"],
+    ["Earnings Ignition (+20%)", "Ignition +20%"],
+    ["Macro Long Suggestion", "Macro Long"],
+  ];
+  const findStrat = (name) => strats.find((s) => s.strategy_name === name) || { strategy_name: name, allocated_capital: 0, target_budget: acc.sleeve_target_usd || 3000, remaining_budget: acc.sleeve_target_usd || 3000, open_count: 0 };
+  const sleeveCardsHtml = sleeveOrder
+    .map(([fullName, shortName]) => {
+      const st = findStrat(fullName);
+      const alloc = Number(st.allocated_capital || 0);
+      const target = Math.max(1, Number(st.target_budget || acc.sleeve_target_usd || 3000));
+      const rem = Math.max(0, Number(st.remaining_budget ?? Math.max(0, target - alloc)));
+      const pct = Math.min(100, Math.round((alloc / target) * 100));
+      const isFull = alloc >= target;
+      const remLabel = isFull ? `FULL (${st.open_count || 0}x)` : `+$${Math.round(rem).toLocaleString()} free`;
+      return `
+        <div class="t5k-alloc-mini ${isFull ? "full" : ""}" title="${fullName}: $${alloc.toFixed(0)} / $${target.toFixed(0)} target (${st.open_count || 0} open)">
+          <div class="t5k-alloc-mini-top">
+            <span class="t5k-alloc-mini-val">$${Math.round(alloc).toLocaleString()}</span>
+            <span class="t5k-alloc-mini-rem">${remLabel}</span>
+          </div>
+          <div class="t5k-alloc-mini-bar"><div class="t5k-alloc-mini-fill" style="width:${Math.max(4, pct)}%;"></div></div>
+          <div class="t5k-alloc-lbl">${shortName}</div>
+        </div>
+      `;
+    })
+    .join("");
 
   // Radial 3-Segment Gauge calculations (circumference radius 58)
   const r = 58;
   const c = 2 * Math.PI * r;
   const arcTotal = c * 0.75; // 270 degree gauge matching picture
-  const eqBase = Math.max(1, acc.equity || 10000);
+  const eqBase = Math.max(1, acc.equity || 18000);
   const cashRatio = Math.max(0.08, Math.min(0.85, acc.cash_balance / eqBase));
   const posRatio = Math.max(0.05, Math.min(0.85 - cashRatio, acc.allocated_capital / eqBase));
   const targetRatio = Math.max(0.06, 1.0 - cashRatio - posRatio);
@@ -2703,7 +2724,7 @@ function renderTest5kDashboard(payload) {
     <!-- Card 1: Account Card (Purple-Platinum Split Debit Card + Balances) -->
     <div class="t5k-card">
       <div class="t5k-card-head">
-        <span class="t5k-card-title">My $10K Challenge Account</span>
+        <span class="t5k-card-title">My $18K Challenge Account</span>
         <button class="t5k-chip-link" onclick="document.getElementById('t5kOrderSym').focus()">+ Open trade</button>
       </div>
       <div class="t5k-bank-card">
@@ -2711,16 +2732,16 @@ function renderTest5kDashboard(payload) {
           <div style="display:flex;align-items:center;gap:6px;">
             <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.9);display:inline-block;"></span>
             <span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.45);margin-left:-8px;display:inline-block;"></span>
-            <span style="font-size:10px;font-weight:700;letter-spacing:0.04em;opacity:0.95;">TEST 10K</span>
+            <span style="font-size:10px;font-weight:700;letter-spacing:0.04em;opacity:0.95;">TEST 18K</span>
           </div>
           <div>
             <div style="font-size:16px;font-weight:800;margin-bottom:2px;">$${Number(acc.equity).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-            <div class="t5k-bank-digits">**** 1000</div>
+            <div class="t5k-bank-digits">**** 1800</div>
           </div>
         </div>
         <div class="t5k-bank-right">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#f8fafc;">3:1 BOT</strong>
+            <strong style="font-size:15px;font-weight:800;letter-spacing:-0.03em;color:#f8fafc;">$3K &times; 6</strong>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -2730,45 +2751,25 @@ function renderTest5kDashboard(payload) {
         </div>
       </div>
       <div>
-        <div class="t5k-ledger-row"><span>Starting Capital</span><strong>$${Number(acc.starting_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
+        <div class="t5k-ledger-row"><span>Starting Capital (+8K Added)</span><strong>$${Number(acc.starting_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
         <div class="t5k-ledger-row"><span>Cash Ready to Deploy</span><strong>$${Number(acc.cash_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></div>
         <div class="t5k-ledger-row"><span>Unique Companies Traded</span><strong>${acc.unique_companies_count || 0} companies (Strict 1/Company)</strong></div>
         <div class="t5k-ledger-row"><span>Win Rate Track Record</span><strong>${acc.win_rate_pct !== null ? `${acc.win_rate_pct}% (${acc.wins} Won · ${acc.losses} Stopped)` : `${acc.open_count} Active Now`}</strong></div>
       </div>
     </div>
 
-    <!-- Card 2: Strategy Allocation Plan (3 Dribbble Column Blocks) -->
+    <!-- Card 2: Equal Strategy Allocation ($3,000 x 6 Strategies) -->
     <div class="t5k-card">
       <div class="t5k-card-head">
-        <span class="t5k-card-title">Strategy allocation</span>
+        <span class="t5k-card-title">Equal Strategy Split ($3K &times; 6)</span>
         <button class="t5k-chip-link" onclick="document.getElementById('t5kStrategyBody').scrollIntoView({behavior:'smooth'})">View details &rsaquo;</button>
       </div>
       <div>
         <div class="t5k-big-num">$${Math.round(acc.allocated_capital).toLocaleString()}</div>
-        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Capital deployed across strategies (${acc.total_trades} trades)</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Capital deployed across 6 equal $${Number(acc.sleeve_target_usd || 3000).toLocaleString()} sleeves (${acc.total_trades} trades)</div>
       </div>
-      <div class="t5k-alloc-bars">
-        <div class="t5k-alloc-col">
-          <div class="t5k-alloc-val">$${bucket1.toLocaleString()}</div>
-          <div class="t5k-bar-blk dark" style="height:82px;">
-            <span class="t5k-bar-pill">${(sPre.trades_count || 0) + (sCon.trades_count || 0)}x</span>
-          </div>
-          <div class="t5k-alloc-lbl" title="Pre-Earnings & Multi-Strategy">Consensus / Earn</div>
-        </div>
-        <div class="t5k-alloc-col">
-          <div class="t5k-alloc-val">$${bucket2.toLocaleString()}</div>
-          <div class="t5k-bar-blk violet" style="height:82px;">
-            <span class="t5k-bar-pill">${pct2}%</span>
-          </div>
-          <div class="t5k-alloc-lbl">Bullish Ideas 67</div>
-        </div>
-        <div class="t5k-alloc-col">
-          <div class="t5k-alloc-val">$${bucket3.toLocaleString()}</div>
-          <div class="t5k-bar-blk striped" style="height:82px;">
-            <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;">${sAcf.trades_count || 0}x</span>
-          </div>
-          <div class="t5k-alloc-lbl">ACF 10-K Value</div>
-        </div>
+      <div class="t5k-alloc-bars t5k-alloc-6">
+        ${sleeveCardsHtml}
       </div>
     </div>
 
@@ -2797,7 +2798,7 @@ function renderTest5kDashboard(payload) {
   `;
 
   // Row 2: Equity Return Spline Card + Signature Solid Electric Violet Best Strategy Card
-  const curveVals = curve.map((p) => Number(p.equity || 10000));
+  const curveVals = curve.map((p) => Number(p.equity || 18000));
   const lastCurveLbl = curve.length ? curve[curve.length - 1].label : "Live";
   const pnlSign = acc.total_pnl >= 0 ? "+" : "-";
   const pnlAbs = Math.abs(acc.total_pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -2875,8 +2876,8 @@ function renderTest5kDashboard(payload) {
     monthlyBox.innerHTML = `
       <div class="t5k-month-head">
         <div>
-          <span class="t5k-card-title">Monthly Growth (%) Diagram — $10K 10-Trade Challenge</span>
-          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Visualizes monthly growth across up to 10 slots ($1,000 target slice per company) under the strict 1-stock-per-company rule.</div>
+          <span class="t5k-card-title">Monthly Growth (%) Diagram — $18K Equal 6-Strategy Challenge</span>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Each strategy sleeve targets $${Number(acc.sleeve_target_usd || 3000).toLocaleString()} equally (${acc.max_positions || 18} slots &middot; $1,000 slice/company); freed cash always refills the lowest-funded sleeve first.</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span class="${Number(curMonth.growth_pct || 0) >= 0 ? "t5k-delta-pos" : "t5k-delta-neg"}">${curMonth.label}: ${Number(curMonth.growth_pct || 0) >= 0 ? "+" : ""}${Number(curMonth.growth_pct || 0).toFixed(2)}%</span>
@@ -2893,6 +2894,11 @@ function renderTest5kDashboard(payload) {
     .map((s, idx) => {
       const wrText = s.win_rate_pct !== null ? `${s.win_rate_pct}%` : "Pending";
       const avgR = s.avg_r_multiple !== null ? `${s.avg_r_multiple > 0 ? "+" : ""}${s.avg_r_multiple}R` : "—";
+      const tgtUsd = Number(s.target_budget || acc.sleeve_target_usd || 3000);
+      const remUsd = Math.max(0, Number(s.remaining_budget ?? Math.max(0, tgtUsd - Number(s.allocated_capital || 0))));
+      const tgtCell = Number(s.allocated_capital || 0) >= tgtUsd
+        ? `<span class="text-emerald">FULL ($${Math.round(tgtUsd).toLocaleString()})</span>`
+        : `$${Math.round(tgtUsd).toLocaleString()} <span class="muted" style="font-size:10.5px;">(+$${Math.round(remUsd).toLocaleString()})</span>`;
       return `
         <tr>
           <td class="mono"><strong>#${idx + 1}</strong></td>
@@ -2903,6 +2909,7 @@ function renderTest5kDashboard(payload) {
           <td class="num mono text-rose">${s.losses}</td>
           <td class="num mono"><strong>${wrText}</strong></td>
           <td class="num mono">$${Number(s.allocated_capital).toLocaleString()}</td>
+          <td class="num mono">${tgtCell}</td>
           <td class="num mono ${s.realized_pnl >= 0 ? "text-emerald" : "text-rose"}">${s.realized_pnl >= 0 ? "+" : "-"}$${Math.abs(s.realized_pnl).toFixed(2)}</td>
           <td class="num mono ${s.unrealized_pnl >= 0 ? "text-emerald" : "text-rose"}">${s.unrealized_pnl >= 0 ? "+" : "-"}$${Math.abs(s.unrealized_pnl).toFixed(2)}</td>
           <td class="num mono ${s.total_pnl >= 0 ? "text-emerald" : "text-rose"}"><strong>${s.total_pnl >= 0 ? "+" : "-"}$${Math.abs(s.total_pnl).toFixed(2)}</strong></td>
@@ -3074,12 +3081,12 @@ document.getElementById("btnTest5kAutoToggle").addEventListener("click", async (
 });
 
 document.getElementById("btnTest5kReset").addEventListener("click", async () => {
-  if (!confirm("Restart the $10,000 Monthly 10-Trade Challenge? (Resets bot trades cleanly to $10,000 while keeping your Personal & Macro Long Journal history.)")) return;
+  if (!confirm("Restart the $18,000 Monthly Challenge ($3,000 × 6 Equal Strategies)? (Resets bot trades cleanly to $18,000 while keeping your Personal & Macro Long Journal history.)")) return;
   try {
     const data = await apiFetch("/api/test5k/reset", { method: "POST" });
     state.test5kData = data;
     renderTest5kDashboard(data);
-    showToast("Test 10K account reset cleanly to $10,000.00.");
+    showToast("Test 18K account reset cleanly to $18,000.00 ($3,000 × 6 strategies).");
   } catch (err) {
     showToast(`Reset error: ${err.message}`);
   }
@@ -3333,7 +3340,7 @@ function renderJointJournalKpis(data) {
     </div>
     <div class="kpi-box">
       <div class="kpi-top">
-        <span>Diagram 2 · $10K Bot</span>
+        <span>Diagram 2 · $18K Bot</span>
         <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
       </div>
       <div class="kpi-mid">
@@ -3402,7 +3409,7 @@ function renderJointJournal(data) {
 
   document.getElementById("jUserChartSub").textContent = u.trades_count ? `Profit Factor ${formatPfValue(u)} · Safe pullback ${u.max_drawdown_pct || 0}%` : "Add your trade below";
   const aMfeTxt = a.avg_mfe_r != null ? ` · Avg MFE +${a.avg_mfe_r}R · ${a.be_protected_count || 0} BE Lock` : "";
-  document.getElementById("jAgentChartSub").textContent = `$10K Challenge · Max pullback ${a.max_drawdown_pct || 0}%${aMfeTxt}`;
+  document.getElementById("jAgentChartSub").textContent = `$18K Challenge ($3K × 6 Equal) · Max pullback ${a.max_drawdown_pct || 0}%${aMfeTxt}`;
   document.getElementById("jSuggestChartSub").textContent = s.trades_count ? `SPX500 & Economic News Longs · Max pullback ${s.max_drawdown_pct || 0}%` : "Click Suggest Macro Longs above";
 
   const setChartTot = (elId, cohort) => {
@@ -3471,7 +3478,7 @@ function renderJointJournal(data) {
         ? `<span class="badge badge-trader-you">YOU</span>`
         : isSuggested
         ? `<span class="badge badge-trader-suggested">MACRO LONG</span>`
-        : `<span class="badge badge-trader-agent">$10K BOT</span>`;
+        : `<span class="badge badge-trader-agent">$18K BOT</span>`;
 
       const setupSub = t.setup_tag ? `<div class="muted" style="font-size:10.5px;margin-top:3px;">${escHtml(t.setup_tag)}</div>` : "";
       const whyTxt = t.why_taken || t.notes || t.strategy_detail || "Multi-strategy 3:1 trade plan";

@@ -325,20 +325,21 @@ def init_db() -> None:
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_ticker ON test5k_trades(ticker)")
         _exec(conn, "CREATE INDEX IF NOT EXISTS idx_test5k_role ON test5k_trades(trader_role)")
 
-        existing_t5k = _exec(conn, "SELECT id, starting_balance, cash_balance FROM test5k_account WHERE id = 1").fetchone()
+        existing_t5k = _exec(conn, "SELECT id, starting_balance, cash_balance, max_positions FROM test5k_account WHERE id = 1").fetchone()
         if not existing_t5k:
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 10000.0, 10000.0, 1, 10, 1.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 18000.0, 18000.0, 1, 18, 1.0, ?)",
                 (utc_now_iso(),),
             )
-        elif float(existing_t5k["starting_balance"] or 0.0) < 10000.0:
-            delta = round(10000.0 - float(existing_t5k["starting_balance"] or 0.0), 2)
+        elif float(existing_t5k["starting_balance"] or 0.0) < 18000.0:
+            delta = round(18000.0 - float(existing_t5k["starting_balance"] or 0.0), 2)
             expanded_cash = round(float(existing_t5k["cash_balance"] or 0.0) + delta, 2)
+            new_max_pos = max(18, int(existing_t5k["max_positions"] or 10))
             _exec(
                 conn,
-                "UPDATE test5k_account SET starting_balance = 10000.0, cash_balance = ?, updated_at = ? WHERE id = 1",
-                (expanded_cash, utc_now_iso()),
+                "UPDATE test5k_account SET starting_balance = 18000.0, cash_balance = ?, max_positions = ?, updated_at = ? WHERE id = 1",
+                (expanded_cash, new_max_pos, utc_now_iso()),
             )
 
 
@@ -712,7 +713,7 @@ def get_test5k_account() -> Dict[str, Any]:
             now_iso = utc_now_iso()
             _exec(
                 conn,
-                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 10000.0, 10000.0, 1, 10, 1.0, ?)",
+                "INSERT INTO test5k_account (id, starting_balance, cash_balance, auto_enabled, max_positions, risk_pct_per_trade, updated_at) VALUES (1, 18000.0, 18000.0, 1, 18, 1.0, ?)",
                 (now_iso,),
             )
             row = _exec(conn, "SELECT * FROM test5k_account WHERE id = 1").fetchone()
@@ -743,7 +744,7 @@ def update_test5k_account(
     return get_test5k_account()
 
 
-def reset_test5k_account(starting_balance: float = 10000.0, max_positions: int = 10) -> Dict[str, Any]:
+def reset_test5k_account(starting_balance: float = 18000.0, max_positions: int = 18) -> Dict[str, Any]:
     now_iso = utc_now_iso()
     bal = round(float(starting_balance), 2)
     with get_conn() as conn:
